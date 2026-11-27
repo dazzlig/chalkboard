@@ -11,6 +11,7 @@ What a request must pass, in order:
 The cookie is HttpOnly and SameSite=Strict, so a page on another site can
 neither read a board through us nor post an action to us.
 """
+import atexit
 import hmac
 import http.cookies
 import http.server
@@ -18,15 +19,20 @@ import json
 import os
 import secrets
 import select
+import signal
 import socket
+import subprocess
+import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from . import inbox
 from .paths import BoardFiles
 
+INFO = "_server.json"     # in the boards folder: {"port", "pid", "token"} of the running server
 MAX_ACT = 64 * 1024      # bytes of one action
 DRAIN = 1024 * 1024      # how much of an oversize body we still read, so the client can hear our answer
 POLL = 0.5               # seconds between looks at a board's files for the event stream
@@ -280,3 +286,121 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.reply_file(getattr(files, attr))
                 break
         self.refuse(404)
+
+
+# ---------- starting and finding the server ----------
+
+_BOARD_PY = Path(__file__).resolve().parent.parent / "board.py"
+_started = []
+atexit.register(lambda: [child.poll() for child in _started])  # reap the ones that already ended
+_DIRECT = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # never send localhost through a proxy
+
+
+def _load_info(home):
+    try:
+        info = json.loads((Path(home) / INFO).read_text(encoding="utf-8"))
+        if isinstance(info.get("port"), int) and isinstance(info.get("pid"), int) and isinstance(info.get("token"), str):
+            return info
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
+def _alive(info):
+    """True when the port in info answers /ping as the same process. Another program on that port is not us."""
+    try:
+        with _DIRECT.open("http://127.0.0.1:%d/ping" % info["port"], timeout=1) as r:
+            return json.loads(r.read().decode("utf-8")).get("pid") == info["pid"]
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def _forget(home):
+    try:
+        (Path(home) / INFO).unlink()
+    except OSError:
+        pass
+
+
+def read_info(home):
+    """The running server for this boards folder, or None. A record of a dead server is removed."""
+    info = _load_info(home)
+    if info and _alive(info):
+        return info
+    _forget(home)
+    return None
+
+
+def serve(home, port=0, idle_seconds=7200):
+    """Run the server until it is idle or stopped. Writes the info file while it runs."""
+    home = Path(home)
+    home.mkdir(parents=True, exist_ok=True)
+    if read_info(home):
+        return  # one is already running for this folder
+    srv = BoardServer(home, port, idle_seconds=idle_seconds)
+    info_path = home / INFO
+    tmp = info_path.with_name(INFO + ".%d.tmp" % os.getpid())
+    tmp.write_text(json.dumps({"port": srv.port, "pid": os.getpid(), "token": srv.token}), encoding="utf-8")
+    if os.name == "posix":
+        os.chmod(str(tmp), 0o600)
+    os.replace(str(tmp), str(info_path))
+    try:
+        srv.serve_forever(poll_interval=0.2)
+    finally:
+        mine = _load_info(home)
+        if mine and mine["pid"] == os.getpid():
+            _forget(home)
+        srv.server_close()
+
+
+def ensure_running(home, wait_seconds=5):
+    """The running server's info, starting a detached server first when there is none. None if it cannot start."""
+    home = Path(home)
+    info = read_info(home)
+    if info:
+        return info
+    env = dict(os.environ, CHALKBOARD_HOME=str(home))
+    kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "env": env, "close_fds": True}
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        kwargs["start_new_session"] = True
+    try:
+        # The server outlives us on purpose. Keeping the handle stops Python from warning that a child is still running.
+        _started.append(subprocess.Popen([sys.executable, str(_BOARD_PY), "serve"], **kwargs))
+    except OSError:
+        return None
+    deadline = time.time() + wait_seconds
+    while time.time() < deadline:
+        info = _load_info(home)  # do not remove the file here: the new server may be a moment from answering
+        if info and _alive(info):
+            return info
+        time.sleep(0.1)
+    return None
+
+
+def stop(home, wait_seconds=3):
+    """Stop the server of this boards folder. True when one was running."""
+    info = read_info(home)
+    if not info:
+        return False
+    try:
+        os.kill(info["pid"], signal.SIGTERM)
+    except OSError:
+        pass
+    deadline = time.time() + wait_seconds
+    while time.time() < deadline and _alive(info):
+        time.sleep(0.1)
+    _forget(home)
+    return True
+
+
+def board_url(info, files):
+    """The board's address without the token. It only opens in a browser that already has the cookie."""
+    return "http://127.0.0.1:%d/b/%s/%s.html" % (info["port"], urllib.parse.quote(files.project), urllib.parse.quote(files.topic))
+
+
+def open_url(info, files):
+    """The address that signs a browser in and then shows the board. It carries the token: do not print it."""
+    return "http://127.0.0.1:%d/open/%s/%s?k=%s" % (
+        info["port"], urllib.parse.quote(files.project), urllib.parse.quote(files.topic), urllib.parse.quote(info["token"]))

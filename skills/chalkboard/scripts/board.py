@@ -6,6 +6,7 @@
   board.py stale <board.json> [--root DIR]   check whether the source files changed
   board.py open  <board.json>
   board.py wait  <board.json> [--timeout 600]   wait for what the user does on the board
+  board.py serve [--port N] [--idle 7200] | --stop   run or stop the local board server
 
 build writes <board>.html and <board>.data.js only when every check passes.
 An open board picks up new strokes by itself when data.js changes.
@@ -23,7 +24,9 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from chalk import i18n, inbox, page
+import webbrowser
+
+from chalk import i18n, inbox, page, paths, server
 from chalk.paths import BoardFiles
 
 SKILL = Path(__file__).resolve().parent.parent
@@ -671,8 +674,24 @@ def cmd_build(a):
     if stale:
         print("stale (source files changed; marked on the board): " + ", ".join(stale))
         print("Read those files again, fix the steps, then run build --refresh.")
+    info = live_server(src)
+    if info:
+        print(f"interactive: {server.board_url(info, BoardFiles(src))} (to open it in a browser: board.py open <board.json>)")
+    else:
+        print("interactive: off (read-only file board)")
     if a.open:
-        open_board(html)
+        open_board(html, info)
+
+
+def live_server(board_json):
+    """The local server's info when this board can be served by it, else None. Starts the server if needed."""
+    if os.environ.get("CHALKBOARD_NO_SERVER"):
+        return None
+    files = BoardFiles(board_json)
+    found = BoardFiles.find(paths.home(), files.project, files.topic)
+    if not found or found.json != files.json.resolve():
+        return None  # only boards under the boards folder are served
+    return server.ensure_running(paths.home())
 
 
 def cmd_stale(a):
@@ -690,9 +709,14 @@ def cmd_stale(a):
         print(f"all {len(lock['files'])} source file(s) are unchanged.")
 
 
-def open_board(html):
+def open_board(html, info=None):
+    """Open the board in the browser: through the server when it runs, else as a file."""
     html = Path(html)
     try:
+        if info:
+            webbrowser.open(server.open_url(info, BoardFiles(html.with_suffix(".json"))))
+            print(f"opened in the browser: {server.board_url(info, BoardFiles(html.with_suffix('.json')))}")
+            return
         if sys.platform == "win32":
             os.startfile(str(html))
         elif shutil.which("wslpath"):
@@ -708,10 +732,18 @@ def open_board(html):
 
 
 def cmd_open(a):
-    html = Path(a.board).expanduser().resolve().with_suffix(".html")
+    src = Path(a.board).expanduser().resolve().with_suffix(".json")
+    html = src.with_suffix(".html")
     if not html.is_file():
         sys.exit("There is no board file. Run build first.")
-    open_board(html)
+    open_board(html, live_server(src))
+
+
+def cmd_serve(a):
+    if a.stop:
+        print("server stopped." if server.stop(paths.home()) else "no server was running.")
+        return
+    server.serve(paths.home(), a.port, a.idle)
 
 
 def cmd_wait(a):
@@ -738,6 +770,9 @@ def main():
     p = sub.add_parser("open"); p.add_argument("board"); p.set_defaults(fn=cmd_open)
     p = sub.add_parser("wait"); p.add_argument("board")
     p.add_argument("--timeout", type=float, default=600, help="seconds to wait before giving up"); p.set_defaults(fn=cmd_wait)
+    p = sub.add_parser("serve"); p.add_argument("--port", type=int, default=0)
+    p.add_argument("--idle", type=float, default=7200, help="seconds without a request or an open board before the server stops")
+    p.add_argument("--stop", action="store_true"); p.set_defaults(fn=cmd_serve)
     a = ap.parse_args()
     a.fn(a)
 
