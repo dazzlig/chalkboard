@@ -113,6 +113,7 @@ class stream:
         return self
 
     def __exit__(self, *exc):
+        self.resp.close()
         self.conn.close()
 
     def next(self, event, timeout=2):

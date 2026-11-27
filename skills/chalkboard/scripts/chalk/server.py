@@ -17,12 +17,20 @@ import http.server
 import json
 import os
 import secrets
+import select
+import socket
 import threading
 import time
 import urllib.parse
 from pathlib import Path
 
+from . import inbox
 from .paths import BoardFiles
+
+MAX_ACT = 64 * 1024      # bytes of one action
+DRAIN = 1024 * 1024      # how much of an oversize body we still read, so the client can hear our answer
+POLL = 0.5               # seconds between looks at a board's files for the event stream
+KEEPALIVE = 15           # seconds between comment lines that keep an idle stream open
 
 TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -45,6 +53,39 @@ class BoardServer(http.server.ThreadingHTTPServer):
         self.last_request = time.time()
         self.clients = 0              # open event streams
         self.lock = threading.Lock()  # guards clients and writes to user files
+        self.closing = threading.Event()
+        threading.Thread(target=self._stop_when_idle, daemon=True).start()
+
+    def _stop_when_idle(self):
+        """Stop the server after idle_seconds without a request, unless a board is still connected."""
+        step = min(1.0, max(0.05, self.idle_seconds / 3.0))
+        while not self.closing.wait(step):
+            if self.clients == 0 and time.time() - self.last_request > self.idle_seconds:
+                self.shutdown()
+                return
+
+    def shutdown(self):
+        self.closing.set()
+        super().shutdown()
+
+
+def read_user(files):
+    """A board's user file: what the user did there. A missing or damaged file reads as empty."""
+    try:
+        data = json.loads(files.user.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and isinstance(data.get("log"), list):
+            data.setdefault("v", 1)
+            data.setdefault("ink", [])
+            return data
+    except (OSError, ValueError):
+        pass
+    return {"v": 1, "log": [], "ink": []}
+
+
+def write_user(files, data):
+    tmp = files.user.with_name(files.user.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    os.replace(str(tmp), str(files.user))
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -141,9 +182,90 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if len(parts) == 3 and parts[0] == "b":
             return self.get_static(parts[1], parts[2])
+        if len(parts) == 4 and parts[0] == "api":
+            files = BoardFiles.find(srv.home, parts[1], parts[2])
+            if files and parts[3] == "user":
+                return self.reply_json(read_user(files))
+            if files and parts[3] == "events" and self.command == "GET":
+                return self.get_events(files)
         self.refuse(404)
 
     do_HEAD = do_GET
+
+    def get_events(self, files):
+        """A server-sent event stream: tells the board when its content or the listening state changes."""
+        srv = self.server
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        with srv.lock:
+            srv.clients += 1
+        try:
+            seen, last_write = {}, time.time()
+            while not srv.closing.is_set():
+                try:
+                    mtime = files.data_js.stat().st_mtime
+                except OSError:
+                    mtime = 0
+                now = {"data": {"mtime": mtime}, "listen": {"state": inbox.listen_state(files)}}
+                out = "".join("event: %s\ndata: %s\n\n" % (k, json.dumps(v)) for k, v in now.items() if seen.get(k) != v)
+                seen = now
+                if not out and time.time() - last_write > KEEPALIVE:
+                    out = ": keep\n\n"
+                if out:
+                    self.wfile.write(out.encode("utf-8"))
+                    self.wfile.flush()
+                    last_write = time.time()
+                # Sleep until the next look, but notice at once when the board closes its end.
+                if select.select([self.connection], [], [], POLL)[0] and not self.connection.recv(1, socket.MSG_PEEK):
+                    break
+        except OSError:
+            pass  # the board went away
+        finally:
+            with srv.lock:
+                srv.clients -= 1
+            srv.last_request = time.time()  # the idle clock starts when the last board leaves
+
+    # ---------- POST ----------
+
+    def do_POST(self):
+        srv = self.server
+        srv.last_request = time.time()
+        # Read the body before any refusal. Closing a socket with unread data resets the
+        # connection, and the client would then never see our status code.
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = -1
+        body = self.rfile.read(min(length, DRAIN)) if length > 0 else b""
+        if not self.trusted():
+            return
+        try:
+            parts, _ = self.route()
+        except UnicodeDecodeError:
+            return self.refuse(404)
+        if not self.has_cookie():
+            return self.refuse(401)
+        files = BoardFiles.find(srv.home, parts[1], parts[2]) if len(parts) == 4 and parts[0] == "api" else None
+        if not files or parts[3] != "act":
+            return self.refuse(404)
+        if not self.headers.get("Content-Type", "").lower().startswith("application/json"):
+            return self.refuse(415)
+        if length < 0:
+            return self.refuse(411)
+        if length > MAX_ACT:
+            return self.refuse(413)
+        try:
+            action = inbox.append(files, json.loads(body.decode("utf-8")))
+        except ValueError:  # bad JSON, bad UTF-8, or an action that fails the checks
+            return self.refuse(400)
+        with srv.lock:
+            data = read_user(files)
+            data["log"].append(action)
+            write_user(files, data)
+        self.reply_json({"id": action["id"], "listen": inbox.listen_state(files)})
 
     def get_static(self, folder, name):
         srv = self.server

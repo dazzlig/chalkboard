@@ -1,8 +1,13 @@
 import json
+import time
 import unittest
 import urllib.parse
 
-from helpers import ServerCase
+from helpers import ServerCase, TempHome, start, stream
+
+from chalk import inbox
+from chalk.paths import BoardFiles
+from chalk.server import BoardServer
 
 
 class Static(ServerCase):
@@ -76,6 +81,85 @@ class Static(ServerCase):
         self.assertEqual(st, 302)
         self.assertEqual(urllib.parse.unquote(h["Location"]), "/b/데모/보드가-만들어지는-길.html")
         self.assertTrue(h["Location"].isascii())
+
+
+class Api(ServerCase):
+    ACT = {"type": "ask", "text": "왜 data.js야?", "at": {"pane": "map", "cur": 6, "total": 8}}
+
+    def files(self):
+        return BoardFiles(self.board_json)
+
+    def test_act_lands_in_inbox_and_user_log(self):
+        st, _, body = self.post("/api/demo/board/act", self.ACT)
+        self.assertEqual(st, 200, body)
+        got = json.loads(body)
+        self.assertEqual(got["listen"], "off")
+        self.assertEqual(inbox.read_new(self.files())[0]["id"], got["id"])
+        log = json.loads(self.get("/api/demo/board/user")[2])["log"]
+        self.assertEqual([(a["id"], a["text"]) for a in log], [(got["id"], "왜 data.js야?")])
+
+    def test_two_acts_keep_both_in_the_log(self):
+        self.post("/api/demo/board/act", self.ACT)
+        self.post("/api/demo/board/act", dict(self.ACT, text="second"))
+        self.assertEqual(len(json.loads(self.get("/api/demo/board/user")[2])["log"]), 2)
+
+    def test_act_reports_listening(self):
+        inbox.set_listening(self.files(), "wait")
+        self.assertEqual(json.loads(self.post("/api/demo/board/act", self.ACT)[2])["listen"], "on")
+
+    def test_act_is_refused_without_cookie_from_other_origin_or_when_invalid(self):
+        self.assertEqual(self.post("/api/demo/board/act", self.ACT, cookie=False)[0], 401)
+        self.assertEqual(self.post("/api/demo/board/act", self.ACT, headers={"Origin": "http://evil.example"})[0], 403)
+        self.assertEqual(self.post("/api/demo/board/act", self.ACT, headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertEqual(self.post("/api/demo/board/act", {"type": "ink"})[0], 400)
+        self.assertEqual(self.post("/api/demo/board/act", self.ACT, headers={"Content-Type": "text/plain"})[0], 415)
+        self.assertEqual(self.post("/api/demo/board/act", {"type": "ask", "text": "x" * 70000, "at": self.ACT["at"]})[0], 413)
+        self.assertEqual(self.post("/api/nope/board/act", self.ACT)[0], 404)
+        self.assertEqual(self.post("/api/demo/board/nope", self.ACT)[0], 404)
+        self.assertEqual(inbox.read_new(self.files()), [])
+
+    def test_act_with_broken_json_is_bad_request(self):
+        from helpers import request
+        st, _, _ = request(self.srv, "POST", "/api/demo/board/act", body=b"{not json")
+        self.assertEqual(st, 400)
+
+    def test_user_defaults_to_empty(self):
+        self.assertEqual(json.loads(self.get("/api/demo/board/user")[2]), {"v": 1, "log": [], "ink": []})
+        self.assertEqual(self.get("/api/demo/board/user", cookie=False)[0], 401)
+
+    def test_events_announce_listen_changes(self):
+        with self.stream("/api/demo/board/events") as ev:
+            self.assertEqual(ev.next("listen"), {"state": "off"})
+            inbox.set_listening(self.files(), "wait")
+            self.assertEqual(ev.next("listen", timeout=3), {"state": "on"})
+
+    def test_events_announce_rebuild(self):
+        with self.stream("/api/demo/board/events") as ev:
+            first = ev.next("data")["mtime"]
+            self.rebuild()
+            self.assertGreater(ev.next("data", timeout=5)["mtime"], first)
+
+    def test_events_need_the_cookie(self):
+        self.assertEqual(self.get("/api/demo/board/events", cookie=False)[0], 401)
+
+
+class Idle(TempHome):
+    def test_shuts_down_when_idle_and_no_board_is_connected(self):
+        srv = start(BoardServer(self.home, idle_seconds=0.3))
+        srv.thread.join(3)
+        self.assertFalse(srv.thread.is_alive())
+        srv.server_close()
+
+    def test_stays_up_while_a_board_is_connected(self):
+        self.build(self.put())
+        srv = start(BoardServer(self.home, idle_seconds=0.3))
+        with stream(srv, "/api/demo/board/events") as ev:
+            ev.next("listen")
+            time.sleep(1.2)
+            self.assertTrue(srv.thread.is_alive())
+        srv.thread.join(4)
+        self.assertFalse(srv.thread.is_alive(), "the server should stop once the board disconnects")
+        srv.server_close()
 
 
 if __name__ == "__main__":
