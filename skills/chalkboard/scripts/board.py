@@ -5,6 +5,7 @@
   board.py build <board.json> [--root DIR] [--refresh] [--open]
   board.py stale <board.json> [--root DIR]   check whether the source files changed
   board.py open  <board.json>
+  board.py wait  <board.json> [--timeout 600]   wait for what the user does on the board
 
 build writes <board>.html and <board>.data.js only when every check passes.
 An open board picks up new strokes by itself when data.js changes.
@@ -22,7 +23,8 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from chalk import i18n, page
+from chalk import i18n, inbox, page
+from chalk.paths import BoardFiles
 
 SKILL = Path(__file__).resolve().parent.parent
 BOARDS = Path(os.environ.get("CHALKBOARD_HOME", str(Path.home() / "boards")))
@@ -712,6 +714,16 @@ def cmd_open(a):
     open_board(html)
 
 
+def cmd_wait(a):
+    src = Path(a.board).expanduser().resolve()
+    try:
+        panes = json.loads(src.read_text(encoding="utf-8")).get("panes") or []
+    except (OSError, ValueError) as ex:
+        sys.exit(f"Cannot read the board JSON: {ex}")
+    actions = inbox.wait(BoardFiles(src), a.timeout)
+    print(inbox.format_actions(actions, panes, timeout=a.timeout))
+
+
 def main():
     if sys.platform == "win32":  # a tool reading our pipe as cp949 would garble or choke on non-ASCII text
         for stream in (sys.stdout, sys.stderr):
@@ -724,6 +736,8 @@ def main():
     p.add_argument("--open", action="store_true"); p.set_defaults(fn=cmd_build)
     p = sub.add_parser("stale"); p.add_argument("board"); p.add_argument("--root"); p.set_defaults(fn=cmd_stale)
     p = sub.add_parser("open"); p.add_argument("board"); p.set_defaults(fn=cmd_open)
+    p = sub.add_parser("wait"); p.add_argument("board")
+    p.add_argument("--timeout", type=float, default=600, help="seconds to wait before giving up"); p.set_defaults(fn=cmd_wait)
     a = ap.parse_args()
     a.fn(a)
 
