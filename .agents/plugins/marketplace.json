@@ -1,0 +1,20 @@
+{
+  "name": "dazzlig",
+  "interface": {
+    "displayName": "dazzlig"
+  },
+  "plugins": [
+    {
+      "name": "chalkboard",
+      "source": {
+        "source": "url",
+        "url": "https://github.com/dazzlig/chalkboard.git"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

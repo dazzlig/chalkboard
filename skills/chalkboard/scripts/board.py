@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""chalkboard: 보드 JSON을 검사하고, 브라우저로 여는 보드 파일을 만든다.
+"""chalkboard: check a board JSON and build the board files a browser opens.
 
-  board.py path  <프로젝트> <주제>      보드 JSON 경로를 알려 준다(있는지도 표시)
-  board.py build <보드.json> [--root DIR] [--refresh] [--open]
-  board.py stale <보드.json> [--root DIR]   근거 파일이 바뀌었는지 본다
-  board.py open  <보드.json>
+  board.py path  <project> <topic>     print the board JSON path, and whether it exists
+  board.py build <board.json> [--root DIR] [--refresh] [--open]
+  board.py stale <board.json> [--root DIR]   check whether the source files changed
+  board.py open  <board.json>
+  board.py wait  <board.json> [--timeout 540]   wait for what the user does on the board
+  board.py serve [--port N] [--idle 7200] | --stop   run or stop the local board server
 
-build는 검사에 통과해야 <보드>.html 과 <보드>.data.js 를 쓴다.
-열려 있는 보드는 data.js 가 바뀌면 스스로 새 획을 받아 온다.
+build writes <board>.html and <board>.data.js only when every check passes.
+An open board picks up new strokes by itself when data.js changes.
 """
 import argparse
 import hashlib
@@ -22,8 +24,12 @@ import sys
 import urllib.request
 from pathlib import Path
 
+import webbrowser
+
+from chalk import i18n, inbox, page, paths, server
+from chalk.paths import BoardFiles
+
 SKILL = Path(__file__).resolve().parent.parent
-TEMPLATE = SKILL / "assets" / "board.html"
 BOARDS = Path(os.environ.get("CHALKBOARD_HOME", str(Path.home() / "boards")))
 FONTS = {
     "Gaegu-Regular.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/gaegu/Gaegu-Regular.ttf",
@@ -35,14 +41,13 @@ W, H = COLS * CW, ROWS * CH + 10
 MAX_BOXES = 6
 MAX_DRAW = 3
 STATES = {"base", "new", "changed", "removed"}
-ORIGINS = {"read": "", "run": "", "example": "예시", "guess": "추정"}
-NOTE_HEADS = {"key": "★ 핵심", "term": "용어", "why": "왜", "fail": "실패하면", "warn": "주의", "info": ""}
-NOTE_KINDS = set(NOTE_HEADS)
+ORIGINS = {"read", "run", "example", "guess"}
+NOTE_KINDS = {"key", "term", "why", "fail", "warn", "info"}
 MARKS = {"ring", "underline", "star"}
 SRC_RE = re.compile(r"^(?P<file>[^:]+):(?P<line>\d+)(-\d+)?$")
 
 
-# ---------- 글자 폭 어림 ----------
+# ---------- text width estimate ----------
 
 def tw(s, size, mono=False):
     t = 0.0
@@ -77,10 +82,10 @@ def wrap(s, size, width, mono=False):
     return lines
 
 
-# ---------- 도형 ----------
+# ---------- shapes ----------
 
 def clip(shape, tx, ty, margin=7):
-    """shape 중심에서 (tx,ty) 쪽으로 나가다 테두리와 만나는 점."""
+    """The point where a line from the shape's center toward (tx, ty) meets its border."""
     cx, cy = shape["cx"], shape["cy"]
     dx, dy = tx - cx, ty - cy
     if dx == 0 and dy == 0:
@@ -121,19 +126,23 @@ def fit(s, size, width):
     return s + "…"
 
 
-# ---------- 검사와 배치 ----------
+# ---------- checks and layout ----------
 
 class Builder:
     def __init__(self, board, root):
         self.b = board
         self.root = root
         self.errors, self.warns = [], []
-        self.shapes = {}      # id -> 도형(화살표가 붙는 자리)
+        self.lang = board.get("lang", "ko")  # 1.0 boards have no lang; they are Korean
+        self.t = i18n.load(self.lang)
+        if i18n.pick(self.lang) != str(self.lang).lower().split("-")[0]:
+            self.warn("board", f"there is no dictionary for lang \"{self.lang}\". The fixed words on the board will be English")
+        self.shapes = {}      # id -> shape (where arrows attach)
         self.id_pane = {}
         self.placed = {}      # pane -> [(id, rect)]
-        self.labels = {}      # pane -> [(id, rect)] 화살표 글 자리
-        self.count = {}       # pane -> 번호
-        self.boxes = {}       # pane -> 상자 수
+        self.labels = {}      # pane -> [(id, rect)] arrow label areas
+        self.count = {}       # pane -> running number
+        self.boxes = {}       # pane -> number of boxes
         self.src_files = set()
 
     def err(self, where, msg):
@@ -146,45 +155,46 @@ class Builder:
         src = e.get("src")
         if not src:
             if required and not e.get("guess"):
-                self.err(where, "근거 src(\"파일:줄\")가 없다. 코드에서 확인하지 못했으면 \"guess\": true 를 적어라")
+                self.err(where, "src (\"file:line\") is missing. If you could not confirm this in the code, set \"guess\": true")
             return
         m = SRC_RE.match(src)
         if not m:
-            self.err(where, f"src \"{src}\" 는 \"경로:줄\" 꼴이 아니다")
+            self.err(where, f"src \"{src}\" is not in the form \"path:line\"")
             return
         if e.get("state") == "removed":
             return
         f = self.root / m.group("file")
         if not f.is_file():
-            self.err(where, f"src 파일이 없다: {m.group('file')} (기준 폴더 {self.root})")
+            self.err(where, f"src file not found: {m.group('file')} (root folder {self.root})")
             return
-        n = sum(1 for _ in f.open("rb"))
+        with f.open("rb") as fh:
+            n = sum(1 for _ in fh)
         if int(m.group("line")) > n:
-            self.err(where, f"src 줄 번호 {m.group('line')} 이 파일 길이 {n} 줄을 넘는다")
+            self.err(where, f"src line {m.group('line')} is past the end of the file ({n} lines)")
         self.src_files.add(m.group("file"))
 
     def grid(self, where, e, span_default=1):
         col, row, span = e.get("col"), e.get("row"), e.get("span", span_default)
         if not isinstance(col, (int, float)) or not isinstance(row, (int, float)):
-            self.err(where, "col, row 가 필요하다")
+            self.err(where, "col and row are required")
             return None
         return float(col), float(row), float(span)
 
     def place(self, where, pane, eid, rect):
         if rect["x"] < 0 or rect["y"] < 0 or rect["x"] + rect["w"] > W or rect["y"] + rect["h"] > H:
-            self.err(where, f"보드 밖으로 나간다(col 0~{COLS - 1}, row 0~{ROWS - 1}, 아래로 긴 것은 row 를 올려라)")
+            self.err(where, f"it goes off the board (col 0-{COLS - 1}, row 0-{ROWS - 1}; move a tall item to a smaller row)")
         for oid, other in self.placed.setdefault(pane, []):
             if overlaps(rect, other):
-                self.err(where, f"\"{oid}\" 와 겹친다. col/row 를 옮겨라")
+                self.err(where, f"it overlaps \"{oid}\". Change col or row")
         self.placed[pane].append((eid, rect))
 
     def subs(self, where, e, width):
-        """상자 아래 글: 코드 이름 한 줄, 근거 한 줄. 근거는 자르지 않는다."""
+        """Text under a box: one line for the code name, one for the source. The source is never cut."""
         out = []
         code = e.get("code")
         if code:
             if tw(code, 12, True) > width:
-                self.warn(where, f"code \"{code}\" 가 길어 잘린다({int(width / 7.2)}자까지). 이름만 적어라")
+                self.warn(where, f"code \"{code}\" is too long and will be cut (up to {int(width / 7.2)} characters). Write only the name")
             out.append(fit(code, 12, width))
         if e.get("src"):
             src = short_src(e["src"])
@@ -192,7 +202,7 @@ class Builder:
                 src = src.split("/")[-1]
             out.append(src)
         elif e.get("guess"):
-            out.append("(추정)")
+            out.append("(" + self.t["origin.guess"] + ")")
         return out
 
     def tether(self, where, e, rect):
@@ -200,7 +210,7 @@ class Builder:
         if not of:
             return None
         if of not in self.shapes:
-            self.err(where, f"of \"{of}\" 가 앞에서 그려지지 않았다")
+            self.err(where, f"of \"{of}\" has not been drawn before this")
             return None
         t = self.shapes[of]
         x1, y1 = nearest_on_rect(rect, t["cx"], t["cy"])
@@ -211,29 +221,29 @@ class Builder:
         typ = e.get("type")
         state = e.get("state", "base")
         if state not in STATES:
-            self.err(where, f"state 는 {sorted(STATES)} 중 하나다")
+            self.err(where, f"state must be one of {sorted(STATES)}")
         out = {"type": typ, "state": state}
 
         if typ in ("ring", "mark"):
             how = "ring" if typ == "ring" else e.get("how", "ring")
             if how not in MARKS:
-                self.err(where, f"how 는 {sorted(MARKS)} 중 하나다")
+                self.err(where, f"how must be one of {sorted(MARKS)}")
             t = self.shapes.get(e.get("target"))
             if not t:
-                self.err(where, f"target \"{e.get('target')}\" 가 앞에서 그려지지 않았다")
+                self.err(where, f"target \"{e.get('target')}\" has not been drawn before this")
                 return None
             if self.id_pane.get(e["target"]) != pane:
-                self.err(where, "target 이 다른 칸에 있다")
+                self.err(where, "target is on a different pane")
             hw, hh = max(t["hw"], 46) + 14, max(t["hh"], 18) + 12
             out.update(type="mark", how=how, x=t["cx"] - hw, y=t["cy"] - hh, w=hw * 2, h=hh * 2, id=f"mark-{where}")
             return out
 
         eid = e.get("id")
         if not eid or not isinstance(eid, str):
-            self.err(where, "id 가 없다")
+            self.err(where, "id is missing")
             return None
         if eid in self.id_pane:
-            self.err(where, f"id \"{eid}\" 가 두 번 쓰였다")
+            self.err(where, f"id \"{eid}\" is used twice")
             return None
         where = f"{where} \"{eid}\""
         self.id_pane[eid] = pane
@@ -246,32 +256,32 @@ class Builder:
             g = self.grid(where, e, 2)
             label, rows = e.get("label", ""), e.get("rows", 1)
             if not label:
-                self.err(where, "label 이 없다")
+                self.err(where, "label is missing")
             if not g or not isinstance(rows, (int, float)):
-                self.err(where, "col, row, span, rows 가 필요하다")
+                self.err(where, "col, row, span and rows are required")
                 return None
             col, row, span = g
             x, y, w, h = col * CW + 4, row * CH + 2, span * CW - 8, rows * CH - 4
             tech = e.get("tech", "")
             title_w = 34 + tw(label, 22) + (16 + tw(tech, 12, True) if tech else 0)
             if title_w > w - 16:
-                self.err(where, "구역 제목(label + tech)이 구역보다 길다. 줄이거나 span 을 늘려라")
+                self.err(where, "the zone title (label + tech) is wider than the zone. Shorten it or increase span")
             if x < 0 or y < 0 or x + w > W or y + h > H:
-                self.err(where, "보드 밖으로 나간다")
+                self.err(where, "it goes off the board")
             self.check_src(where, e, required=True)
             sub = ""
             if e.get("src"):
                 sub = short_src(e["src"])
             elif e.get("guess"):
-                sub = "(추정)"
+                sub = "(" + self.t["origin.guess"] + ")"
             role = e.get("role", "")
             if role and tw(role, 17) > w - 28:
-                self.err(where, f"role \"{role}\" 이 구역보다 길다. 줄여라")
+                self.err(where, f"role \"{role}\" is wider than the zone. Shorten it")
             band = {"x": x, "y": y, "w": min(w, max(title_w, tw(role, 17) + 12) + 16), "h": 54 if role else 32}
             self.zones = getattr(self, "zones", {})
             for zid, zband, _ in self.zones.get(pane, []):
                 if overlaps(band, zband):
-                    self.err(where, f"구역 제목이 구역 \"{zid}\" 의 제목과 겹친다. 안쪽 구역은 row 를 0.3 내려라")
+                    self.err(where, f"the zone title overlaps the title of zone \"{zid}\". Move the inner zone down by row 0.3")
             self.zones.setdefault(pane, []).append((eid, band, {"x": x, "y": y, "w": w, "h": h}))
             self.shapes[eid] = {"kind": "rect", "cx": x + w / 2, "cy": y + h / 2, "hw": w / 2, "hh": h / 2}
             out.update(x=x, y=y, w=w, h=h, label=label, tech=tech, role=role, sub=sub, src=e.get("src", ""),
@@ -282,14 +292,14 @@ class Builder:
             g = self.grid(where, e)
             label = e.get("label", "")
             if not label:
-                self.err(where, "label 이 없다")
+                self.err(where, "label is missing")
             if not g:
                 return None
             col, row, span = g
             if typ == "box":
                 self.boxes[pane] = self.boxes.get(pane, 0) + 1
                 if self.boxes[pane] > MAX_BOXES:
-                    self.err(where, f"한 칸에 상자는 {MAX_BOXES}개까지다. 상자 하나를 확대한 새 칸(pane)으로 넘겨라")
+                    self.err(where, f"a pane holds up to {MAX_BOXES} boxes. Open a new pane that zooms into one box")
                 x, y, w, h = col * CW + 20, row * CH + 16, span * CW - 40, 72
                 lines = wrap(label, 24, w - 20)
                 shape = {"kind": "rect", "cx": x + w / 2, "cy": y + h / 2, "hw": w / 2, "hh": h / 2}
@@ -299,16 +309,16 @@ class Builder:
                 lines = wrap(label, 19, 122)
                 shape = {"kind": "diamond", "cx": x + w / 2, "cy": y + h / 2, "hw": w / 2, "hh": h / 2}
             if len(lines) > 2:
-                self.err(where, f"label \"{label}\" 이 두 줄을 넘는다. 줄이거나 span 을 늘려라")
+                self.err(where, f"label \"{label}\" takes more than two lines. Shorten it or increase span")
             self.check_src(where, e, required=True)
             subs = self.subs(where, e, w + 30)
             below = 6 + 15 * len(subs) if subs else 0
-            shape["hb"] = shape["hh"] + below  # 아래로 나가는 화살표는 근거 글씨 밑에서 시작한다
+            shape["hb"] = shape["hh"] + below  # an arrow that leaves downward starts below the source text
             self.shapes[eid] = shape
             self.place(where, pane, eid, {"x": x, "y": y, "w": w, "h": h + below})
             tech = e.get("tech", "")
             if tech and tw(tech, 11, True) > w - 26:
-                self.warn(where, f"tech \"{tech}\" 가 길다. 기술 이름과 판만 적어라")
+                self.warn(where, f"tech \"{tech}\" is too long. Write only the technology name and version")
                 tech = fit(tech, 11, w - 26)
             out.update(x=x, y=y, w=w, h=h, lines=lines, subs=subs, src=e.get("src", ""), tech=tech)
             name = e.get("code") or label
@@ -316,13 +326,13 @@ class Builder:
         elif typ == "arrow":
             a, b = self.shapes.get(e.get("from")), self.shapes.get(e.get("to"))
             if not a or not b:
-                self.err(where, "from/to 가 앞에서(또는 같은 획의 앞쪽에서) 그려지지 않았다")
+                self.err(where, "from/to has not been drawn before this (or earlier in the same step)")
                 return None
             if e["from"] == e["to"]:
-                self.err(where, "from 과 to 가 같다")
+                self.err(where, "from and to are the same")
                 return None
             if self.id_pane.get(e["from"]) != pane or self.id_pane.get(e["to"]) != pane:
-                self.err(where, "from/to 가 다른 칸에 있다. 이 칸에 그 상자를 다시 그려라")
+                self.err(where, "from/to is on a different pane. Draw that box again on this pane with a new id")
             dx, dy = b["cx"] - a["cx"], b["cy"] - a["cy"]
             dist = math.hypot(dx, dy) or 1.0
             bend = float(e.get("bend", 0))
@@ -334,26 +344,26 @@ class Builder:
             mx, my = 0.25 * x1 + 0.5 * cx + 0.25 * x2, 0.25 * y1 + 0.5 * cy + 0.25 * y2
             label, code = e.get("label", ""), e.get("code", "")
             if e.get("guess"):
-                code = (code + " (추정)").strip()
+                code = (code + " (" + self.t["origin.guess"] + ")").strip()
             if not label and not code:
-                self.err(where, "label(오가는 것의 이름)이나 code 가 필요하다")
+                self.err(where, "label (the name of what moves) or code is required")
             need = max(tw(label, 21) + 22, tw(code, 12, True)) + 12
             horiz = abs(dx) >= abs(dy)
             length = math.hypot(x2 - x1, y2 - y1)
             if horiz:
                 if length < need:
-                    self.err(where, f"화살표가 짧아 글이 안 들어간다(길이 {length:.0f}, 필요 {need:.0f}). 상자 사이를 한 칸 띄우거나 글을 줄여라")
+                    self.err(where, f"the arrow is too short for its text (length {length:.0f}, needs {need:.0f}). Leave one column between the boxes or shorten the text")
                 below = my > (y1 + y2) / 2 + 4
                 ly = my + 26 if below else my - (26 if code else 10)
                 lab = {"x": mx, "y": ly, "anchor": "middle"}
                 rect = {"x": mx - need / 2, "y": ly - 20, "w": need, "h": 26 + (16 if code else 0)}
             else:
                 if length < 34:
-                    self.err(where, f"화살표가 너무 짧다(길이 {length:.0f})")
+                    self.err(where, f"the arrow is too short (length {length:.0f})")
                 lab = {"x": mx + 12, "y": my + (0 if code else 6), "anchor": "start"}
                 rect = {"x": mx + 12, "y": my - 20, "w": need, "h": 26 + (16 if code else 0)}
             if rect["x"] < 0 or rect["y"] < 0 or rect["x"] + rect["w"] > W or rect["y"] + rect["h"] > H:
-                self.err(where, "화살표 글이 보드 밖으로 나간다. bend 를 줄이거나 상자 자리를 옮겨라")
+                self.err(where, "the arrow text goes off the board. Reduce bend or move the boxes")
             self.labels.setdefault(pane, []).append((eid, rect))
             self.shapes[eid] = {"kind": "point", "cx": mx, "cy": my, "hw": need / 2, "hh": 14}
             self.paths = getattr(self, "paths", {})
@@ -367,37 +377,37 @@ class Builder:
             lines = e.get("lines") or []
             origin = e.get("origin")
             if origin not in ORIGINS:
-                self.err(where, "origin 이 필요하다: read(코드·테스트 데이터에서 읽음) / run(실행해서 얻음) / example(지어낸 예) / guess(추정)")
+                self.err(where, "origin is required: read (read from code or test data) / run (got by running) / example (made up) / guess")
             elif origin in ("read", "run"):
                 self.check_src(where, e, required=True)
             if not lines or not e.get("title"):
-                self.err(where, "title 과 lines 가 필요하다")
+                self.err(where, "title and lines are required")
             if len(lines) > 8:
-                self.err(where, "값 쪽지는 8줄까지다. 이 단계에서 뜻이 있는 필드만 남겨라")
+                self.err(where, "a value slip holds up to 8 lines. Keep only the fields that matter at this step")
             if not g:
                 return None
             col, row, span = g
             x, y, w = col * CW + 14, row * CH + 12, span * CW - 28
             for ln in lines:
                 if tw(ln, 13, True) > w - 22:
-                    self.err(where, f"줄 \"{ln}\" 이 쪽지보다 길다. span 을 늘리거나 값을 줄여라(…)")
+                    self.err(where, f"line \"{ln}\" is wider than the slip. Increase span or shorten the value (...)")
             sub = fit(short_src(e["src"]), 11, w - 20) if e.get("src") else ""
             h = 34 + 18 * len(lines) + (16 if sub else 0) + 8
             rect = {"x": x, "y": y, "w": w, "h": h}
             self.place(where, pane, eid, rect)
             self.shapes[eid] = {"kind": "rect", "cx": x + w / 2, "cy": y + h / 2, "hw": w / 2, "hh": h / 2}
             out.update(x=x, y=y, w=w, h=h, title=e.get("title", ""), lines=lines, sub=sub,
-                       src=e.get("src", ""), tag=ORIGINS.get(origin, ""), tether=self.tether(where, e, rect))
+                       src=e.get("src", ""), tag=self.t.get("origin." + str(origin), ""), tether=self.tether(where, e, rect))
             name = e.get("title", "")
 
         elif typ == "note":
             g = self.grid(where, e)
             kind = e.get("kind", "info")
             if kind not in NOTE_KINDS:
-                self.err(where, f"kind 는 {sorted(NOTE_KINDS)} 중 하나다")
+                self.err(where, f"kind must be one of {sorted(NOTE_KINDS)}")
             text = e.get("text", "")
             if not text:
-                self.err(where, "text 가 없다")
+                self.err(where, "text is missing")
             if not g:
                 return None
             col, row, span = g
@@ -405,7 +415,7 @@ class Builder:
             fs, pitch = (25, 31) if kind == "key" else (21, 26)
             lines = wrap(text, fs, w - 18)
             if len(lines) > 4:
-                self.err(where, "메모가 네 줄을 넘는다. 줄이거나 span 을 늘려라")
+                self.err(where, "the note takes more than four lines. Shorten it or increase span")
             self.check_src(where, e, required=False)
             head = 18 if kind != "info" else 0
             sub = fit(short_src(e["src"]), 11, w) if e.get("src") else ""
@@ -416,7 +426,7 @@ class Builder:
             self.notes = getattr(self, "notes", {})
             self.notes[pane] = self.notes.get(pane, 0) + 1
             out.update(x=x, y=y, w=w, h=h, kind=kind, lines=lines, sub=sub, src=e.get("src", ""),
-                       fs=fs, pitch=pitch, head=NOTE_HEADS.get(kind, ""), lw=[round(tw(ln, fs)) for ln in lines],
+                       fs=fs, pitch=pitch, head=self.t.get("note." + str(kind), ""), lw=[round(tw(ln, fs)) for ln in lines],
                        tether=self.tether(where, e, rect))
             name = text[:14]
 
@@ -424,7 +434,7 @@ class Builder:
             g = self.grid(where, e, 2)
             items = e.get("items") or []
             if not e.get("title") or not items:
-                self.err(where, "title 과 items 가 필요하다")
+                self.err(where, "title and items are required")
             if not g:
                 return None
             col, row, span = g
@@ -441,7 +451,7 @@ class Builder:
             name = e.get("title", "")
 
         else:
-            self.err(where, f"type \"{typ}\" 은 없다. box / arrow / value / fork / note / list / zone / mark 중 하나다")
+            self.err(where, f"there is no type \"{typ}\". Use box / arrow / value / fork / note / list / zone / mark")
             return None
 
         out["name"] = name if len(name) <= 24 else name[:23] + "…"
@@ -450,16 +460,36 @@ class Builder:
     def run(self):
         b = self.b
         if not b.get("title"):
-            self.err("보드", "title 이 없다")
+            self.err("board", "title is missing")
         panes = b.get("panes") or []
         pane_ids = [p.get("id") for p in panes]
         if not panes or len(set(pane_ids)) != len(pane_ids) or not all(p.get("title") for p in panes):
-            self.err("보드", "panes 는 서로 다른 id 와 title 을 가진 목록이어야 한다")
+            self.err("board", "panes must be a list where each pane has its own id and a title")
+        by_id = {p.get("id"): p for p in panes}
+
+        def root_of(pid):
+            """The top pane a question pane hangs under ("" for a top pane, None when `of` is wrong)."""
+            seen, cur = {pid}, by_id[pid].get("of") or ""
+            while cur:
+                if cur in seen or cur not in by_id:
+                    return None
+                seen.add(cur)
+                above = by_id[cur].get("of") or ""
+                if not above:
+                    return cur
+                cur = above
+            return ""
+
+        pane_root = {}
+        for p in panes:
+            pane_root[p.get("id")] = root_of(p.get("id")) if p.get("id") in by_id else ""
+            if pane_root[p.get("id")] is None:
+                self.err(f"pane \"{p.get('id')}\"", f"of \"{p.get('of')}\" must be the id of another pane (the pane the question came from), and panes must not point at each other")
         self.id_step, self.cur_main = {}, None
         steps_out = []
         for i, s in enumerate(b.get("steps") or [], 1):
             self.cur_main = i - 1
-            o = self.one_step(f"획 {i}", s, pane_ids)
+            o = self.one_step(f"step {i}", s, pane_ids)
             if o:
                 steps_out.append(o)
         self.cur_main = None
@@ -467,77 +497,82 @@ class Builder:
         for k, a in enumerate(b.get("answers") or [], 1):
             q = (a.get("q") or "").strip()
             if not q:
-                self.err(f"답 {k}", "q(사용자가 물은 것)가 없다")
+                self.err(f"answer {k}", "q (what the user asked) is missing")
             if a.get("about") and a["about"] not in self.id_step:
-                self.err(f"답 {k}", f"about \"{a['about']}\" 이 그려진 적이 없다")
+                self.err(f"answer {k}", f"about \"{a['about']}\" has never been drawn")
             refs, asteps = set(), []
             for j, st in enumerate(a.get("steps") or [], 1):
                 for e in st.get("draw") or []:
                     refs.update(e.get(key) for key in ("from", "to", "of", "target") if e.get(key))
-                o = self.one_step(f"답 {k}-획 {j}", st, pane_ids)
+                o = self.one_step(f"answer {k}-step {j}", st, pane_ids)
                 if o:
                     o["ask"] = ""
                     asteps.append(o)
             if not asteps and not self.errors:
-                self.err(f"답 {k}", "steps 가 비어 있다. 답은 보드에 그려야 한다")
+                self.err(f"answer {k}", "steps is empty. An answer must be drawn on the board")
             cands = [self.id_step[r] for r in [a.get("about"), *sorted(refs)] if self.id_step.get(r) is not None]
-            key = hashlib.sha1(json.dumps(a, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:8]
-            answers_out.append({"key": key, "q": q, "anchor": max(cands) if cands else len(steps_out) - 1, "steps": asteps})
+            # "re" only links the answer to the user's action. It must not move an answer the user already saw.
+            body = {k: v for k, v in a.items() if k != "re"}
+            key = hashlib.sha1(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:8]
+            answers_out.append({"key": key, "q": q, "re": str(a.get("re") or ""),
+                                "anchor": max(cands) if cands else len(steps_out) - 1, "steps": asteps})
         self.answers_out = answers_out
         self.finish_checks(b, panes, steps_out)
-        return {"title": b.get("title", ""), "project": b.get("project", ""), "topic": b.get("topic", ""),
-                "panes": [{"id": p.get("id"), "title": p.get("title")} for p in panes], "steps": steps_out,
+        return {"title": b.get("title", ""), "lang": self.lang, "project": b.get("project", ""), "topic": b.get("topic", ""),
+                "panes": [{"id": p.get("id"), "title": p.get("title"), "of": pane_root.get(p.get("id")) or ""} for p in panes], "steps": steps_out,
                 "answers": answers_out, "size": [W, H]}
 
     def one_step(self, where, s, pane_ids):
             pane = s.get("pane")
             if pane not in pane_ids:
-                self.err(where, f"pane \"{pane}\" 이 panes 에 없다")
+                self.err(where, f"pane \"{pane}\" is not in panes")
                 return None
             say = (s.get("say") or "").strip()
             if not say:
-                self.err(where, "say(자막)가 없다")
+                self.err(where, "say (the caption) is missing")
             sentences = [x for x in re.split(r"(?<=[.?!])\s+", say) if x]
             if len(sentences) > 2:
-                self.warn(where, f"자막이 {len(sentences)}문장이다. 한 획에 두 문장까지가 좋다")
+                self.warn(where, f"the caption has {len(sentences)} sentences. Keep it to two per step")
             for sen in sentences:
-                if len(sen) > 70:
-                    self.warn(where, f"문장이 길다({len(sen)}자): \"{sen[:30]}…\"")
+                # Wide scripts (Korean, Japanese, Chinese) say more per character, so their limit is lower.
+                wide = sum(1 for ch in sen if ord(ch) > 0x2E7F)
+                if len(sen) > (70 if wide * 2 > len(sen) else 110):
+                    self.warn(where, f"long sentence ({len(sen)} characters): \"{sen[:30]}...\"")
             draw = s.get("draw") or []
             if len(draw) > MAX_DRAW:
-                self.err(where, f"한 획에 {len(draw)}개를 그린다. {MAX_DRAW}개까지다. 획을 나눠라")
+                self.err(where, f"this step draws {len(draw)} items. The limit is {MAX_DRAW}. Split the step")
             els = []
             for j, e in enumerate(draw, 1):
                 o = self.element(f"{where}-{j}", pane, e)
                 if o:
-                    o["ref"] = f"[보드 {pane_ids.index(pane) + 1}-{o['n']} {o['name']}]" if "n" in o else ""
+                    o["ref"] = f"[{self.t['ref.board']} {pane_ids.index(pane) + 1}-{o['n']} {o['name']}]" if "n" in o else ""
                     els.append(o)
             return {"pane": pane, "say": say, "ask": s.get("ask", ""), "draw": els}
 
     def finish_checks(self, b, panes, steps_out):
         if not steps_out and not self.errors:
-            self.err("보드", "steps 가 비어 있다")
+            self.err("board", "steps is empty")
         for pane, labs in self.labels.items():
             for lid, lrect in labs:
                 for oid, rect in self.placed.get(pane, []):
                     if overlaps(lrect, rect):
-                        self.warn(f"화살표 \"{lid}\"", f"글이 \"{oid}\" 와 겹칠 수 있다. bend 를 주거나 자리를 옮겨라")
+                        self.warn(f"arrow \"{lid}\"", f"its text may overlap \"{oid}\". Add bend or move it")
         for pane, labs in self.labels.items():
             for i, (aid, ar) in enumerate(labs):
                 for bid, br in labs[i + 1:]:
                     if overlaps(ar, br):
-                        self.warn(f"화살표 \"{aid}\"", f"글이 화살표 \"{bid}\" 의 글과 겹칠 수 있다. bend 를 주거나 글을 줄여라")
+                        self.warn(f"arrow \"{aid}\"", f"its text may overlap the text of arrow \"{bid}\". Add bend or shorten the text")
         for pane, zs in getattr(self, "zones", {}).items():
             for zid, band, zrect in zs:
                 for oid, r in self.placed.get(pane, []):
                     if overlaps(band, r):
-                        self.err(f"구역 \"{zid}\"", f"제목 자리에 \"{oid}\" 가 겹친다. \"{oid}\" 의 row 를 더 내려라(role 이 있으면 구역 row + 0.4)")
+                        self.err(f"zone \"{zid}\"", f"\"{oid}\" overlaps the zone title. Move \"{oid}\" to a larger row (zone row + 0.4 when the zone has a role)")
                     elif overlaps(zrect, r) and not (zrect["x"] <= r["x"] and r["x"] + r["w"] <= zrect["x"] + zrect["w"]
                                                     and zrect["y"] <= r["y"] and r["y"] + r["h"] <= zrect["y"] + zrect["h"]):
-                        self.warn(f"구역 \"{zid}\"", f"\"{oid}\" 가 구역 테두리에 걸친다. 안에 넣거나 밖으로 빼라")
+                        self.warn(f"zone \"{zid}\"", f"\"{oid}\" crosses the zone border. Put it fully inside or fully outside")
         for pane, n in self.boxes.items():
             if n >= 3 and not getattr(self, "notes", {}).get(pane):
-                self.warn(f"칸 \"{pane}\"", "상자가 3개 이상인데 판서(note)가 하나도 없다. 핵심·용어·까닭·주의를 적어라")
+                self.warn(f"pane \"{pane}\"", "three or more boxes and no note. Write the key point, terms, reasons and warnings as notes")
         for pane, paths in getattr(self, "paths", {}).items():
             for aid, a_from, a_to, (x1, y1, cx, cy, x2, y2) in paths:
                 hitset = set()
@@ -549,10 +584,10 @@ class Builder:
                         if oid not in (a_from, a_to) and r["x"] < qx < r["x"] + r["w"] and r["y"] < qy < r["y"] + r["h"]:
                             hitset.add(oid)
                 for oid in sorted(hitset):
-                    self.warn(f"화살표 \"{aid}\"", f"선이 \"{oid}\" 위를 지난다. bend 를 바꾸거나 자리를 옮겨라")
+                    self.warn(f"arrow \"{aid}\"", f"its line passes over \"{oid}\". Change bend or move it")
 
 
-# ---------- 낡음 검사 ----------
+# ---------- stale check ----------
 
 def sha(path):
     return hashlib.sha1(path.read_bytes()).hexdigest()
@@ -583,7 +618,7 @@ def git_root(start):
 
 
 def pick_root(arg, board_json):
-    """근거 파일의 기준 폴더: --root > 지금 폴더의 git 최상위 > 지난번 build 때의 폴더."""
+    """Root folder for source files: --root > git top level of the current folder > the folder of the last build."""
     if arg:
         return Path(arg).resolve()
     here = git_root(Path.cwd())
@@ -592,12 +627,14 @@ def pick_root(arg, board_json):
     last = load_lock(board_json.with_suffix(".lock.json")).get("root")
     if last and Path(last).is_dir():
         return Path(last)
-    sys.exit("기준 폴더를 모른다. 프로젝트 폴더에서 돌리거나 --root 를 줘라.")
+    sys.exit("Cannot tell the project root. Run this from the project folder or pass --root.")
 
 
-# ---------- 명령 ----------
+# ---------- commands ----------
 
 def ensure_fonts():
+    if os.environ.get("CHALKBOARD_OFFLINE"):
+        return
     dest = BOARDS / "_assets"
     dest.mkdir(parents=True, exist_ok=True)
     for name, url in FONTS.items():
@@ -607,9 +644,9 @@ def ensure_fonts():
         try:
             with urllib.request.urlopen(url, timeout=30) as r:
                 f.write_bytes(r.read())
-            print(f"글꼴 받음: {f}")
-        except Exception as ex:  # 글꼴이 없어도 보드는 기본 글꼴로 열린다
-            print(f"경고: 글꼴 {name} 을 받지 못했다({ex}). 기본 글꼴로 보인다.")
+            print(f"font downloaded: {f}")
+        except Exception as ex:  # without the fonts the board still opens with default fonts
+            print(f"warning - could not download font {name} ({ex}). The board will use a default font.")
 
 
 def cmd_path(a):
@@ -617,7 +654,7 @@ def cmd_path(a):
     p = BOARDS / a.project / f"{slug}.json"
     p.parent.mkdir(parents=True, exist_ok=True)
     print(p)
-    print("있음: 이어서 그린다(먼저 stale 을 돌려라)" if p.is_file() else "없음: 새 보드")
+    print("exists: continue this board (run stale first)" if p.is_file() else "new board")
 
 
 def cmd_build(a):
@@ -625,16 +662,16 @@ def cmd_build(a):
     try:
         board = json.loads(src.read_text(encoding="utf-8"))
     except json.JSONDecodeError as ex:
-        sys.exit(f"JSON 문법 오류: {ex}")
+        sys.exit(f"JSON syntax error: {ex}")
     root = pick_root(a.root, src)
     bld = Builder(board, root)
     data = bld.run()
     for w in bld.warns:
-        print("경고 -", w)
+        print("warning -", w)
     if bld.errors:
         for e in bld.errors:
-            print("오류 -", e)
-        sys.exit(f"오류 {len(bld.errors)}개. 보드 파일을 쓰지 않았다.")
+            print("error -", e)
+        sys.exit(f"{len(bld.errors)} error(s). No board files were written.")
 
     lock_path = src.with_suffix(".lock.json")
     lock = load_lock(lock_path)
@@ -653,17 +690,33 @@ def cmd_build(a):
     data_js = '{"rev":"%s",%s' % (hashlib.sha1(body.encode()).hexdigest()[:10], body[1:])
     src.with_suffix(".data.js").write_text(f"window.__chalk({data_js});\n", encoding="utf-8")
     html = src.with_suffix(".html")
-    shutil.copyfile(TEMPLATE, html)
+    html.write_text(page.assemble(data["lang"]), encoding="utf-8")
     ensure_fonts()
     n_ask = sum(1 for s in data["steps"] if s["ask"])
-    print(f"보드 만듦: {html}")
+    print(f"board built: {html}")
     n_ans = sum(len(a["steps"]) for a in data["answers"])
-    print(f"칸 {len(data['panes'])}개, 획 {len(data['steps'])}개, 질문 {n_ask}개, 답 {len(data['answers'])}개(획 {n_ans}개), 근거 파일 {len(files)}개")
+    print(f"{len(data['panes'])} pane(s), {len(data['steps'])} step(s), {n_ask} question(s), {len(data['answers'])} answer(s) ({n_ans} step(s)), {len(files)} source file(s)")
     if stale:
-        print("낡음(근거 파일이 바뀜, 보드에 ⚠ 로 보임): " + ", ".join(stale))
-        print("그 파일을 다시 읽고 획을 고친 뒤 build --refresh 를 돌려라.")
+        print("stale (source files changed; marked on the board): " + ", ".join(stale))
+        print("Read those files again, fix the steps, then run build --refresh.")
+    info = live_server(src)
+    if info:
+        print(f"interactive: {server.board_url(info, BoardFiles(src))} (to open it in a browser: board.py open <board.json>)")
+    else:
+        print("interactive: off (read-only file board)")
     if a.open:
-        open_board(html)
+        open_board(html, info)
+
+
+def live_server(board_json):
+    """The local server's info when this board can be served by it, else None. Starts the server if needed."""
+    if os.environ.get("CHALKBOARD_NO_SERVER"):
+        return None
+    files = BoardFiles(board_json)
+    found = BoardFiles.find(paths.home(), files.project, files.topic)
+    if not found or found.json != files.json.resolve():
+        return None  # only boards under the boards folder are served
+    return server.ensure_running(paths.home())
 
 
 def cmd_stale(a):
@@ -672,18 +725,23 @@ def cmd_stale(a):
     root = pick_root(a.root, src)
     stale = find_stale(lock, root)
     if not lock["files"]:
-        print("근거 기록이 없다(아직 build 하지 않은 보드).")
+        print("no source record (this board has not been built yet).")
     elif stale:
-        print("바뀐 근거 파일:")
+        print("changed source files:")
         for f in stale:
             print(" -", f)
     else:
-        print(f"근거 파일 {len(lock['files'])}개 모두 그대로다.")
+        print(f"all {len(lock['files'])} source file(s) are unchanged.")
 
 
-def open_board(html):
+def open_board(html, info=None):
+    """Open the board in the browser: through the server when it runs, else as a file."""
     html = Path(html)
     try:
+        if info:
+            webbrowser.open(server.open_url(info, BoardFiles(html.with_suffix(".json"))))
+            print(f"opened in the browser: {server.board_url(info, BoardFiles(html.with_suffix('.json')))}")
+            return
         if sys.platform == "win32":
             os.startfile(str(html))
         elif shutil.which("wslpath"):
@@ -693,30 +751,60 @@ def open_board(html):
             subprocess.run(["open", str(html)])
         else:
             subprocess.run(["xdg-open", str(html)])
-        print(f"브라우저로 엶: {html}")
+        print(f"opened in the browser: {html}")
     except Exception as ex:
-        print(f"브라우저를 열지 못했다({ex}). 직접 열어라: {html}")
+        print(f"could not open the browser ({ex}). Open it yourself: {html}")
 
 
 def cmd_open(a):
-    html = Path(a.board).expanduser().resolve().with_suffix(".html")
+    src = Path(a.board).expanduser().resolve().with_suffix(".json")
+    html = src.with_suffix(".html")
     if not html.is_file():
-        sys.exit("보드 파일이 없다. 먼저 build 를 돌려라.")
-    open_board(html)
+        sys.exit("There is no board file. Run build first.")
+    open_board(html, live_server(src))
+
+
+def cmd_serve(a):
+    if a.stop:
+        print("server stopped." if server.stop(paths.home()) else "no server was running.")
+        return
+    server.serve(paths.home(), a.port, a.idle)
+
+
+def cmd_wait(a):
+    src = Path(a.board).expanduser().resolve()
+    try:
+        panes = json.loads(src.read_text(encoding="utf-8")).get("panes") or []
+    except (OSError, ValueError) as ex:
+        sys.exit(f"Cannot read the board JSON: {ex}")
+    files = BoardFiles(src)
+    try:
+        actions = inbox.wait(files, a.timeout, commit=False)
+    except inbox.Superseded:
+        print("[chalkboard] a newer wait took over this board. This one stopped and read nothing.")
+        return
+    print(inbox.format_actions(actions, panes, timeout=a.timeout))
+    sys.stdout.flush()
+    inbox.commit_read(files)  # only now: an action is never dropped between reading it and printing it
 
 
 def main():
-    if sys.platform == "win32":  # 파이프로 받는 도구가 한글·기호를 cp949로 받으면 깨지거나 멈춘다
+    if sys.platform == "win32":  # a tool reading our pipe as cp949 would garble or choke on non-ASCII text
         for stream in (sys.stdout, sys.stderr):
             stream.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("path"); p.add_argument("project"); p.add_argument("topic"); p.set_defaults(fn=cmd_path)
     p = sub.add_parser("build"); p.add_argument("board"); p.add_argument("--root")
-    p.add_argument("--refresh", action="store_true", help="근거 파일 기록을 지금 상태로 새로 잡는다")
+    p.add_argument("--refresh", action="store_true", help="record the source files as they are now")
     p.add_argument("--open", action="store_true"); p.set_defaults(fn=cmd_build)
     p = sub.add_parser("stale"); p.add_argument("board"); p.add_argument("--root"); p.set_defaults(fn=cmd_stale)
     p = sub.add_parser("open"); p.add_argument("board"); p.set_defaults(fn=cmd_open)
+    p = sub.add_parser("wait"); p.add_argument("board")
+    p.add_argument("--timeout", type=float, default=540, help="seconds to wait before giving up"); p.set_defaults(fn=cmd_wait)
+    p = sub.add_parser("serve"); p.add_argument("--port", type=int, default=0)
+    p.add_argument("--idle", type=float, default=7200, help="seconds without a request or an open board before the server stops")
+    p.add_argument("--stop", action="store_true"); p.set_defaults(fn=cmd_serve)
     a = ap.parse_args()
     a.fn(a)
 

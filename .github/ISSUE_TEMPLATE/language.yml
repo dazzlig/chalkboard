@@ -1,0 +1,25 @@
+name: Add a language
+description: Offer or request the board's fixed words in another language
+labels: [language]
+body:
+  - type: input
+    id: lang
+    attributes:
+      label: Language and code
+      placeholder: Japanese (ja)
+    validations:
+      required: true
+  - type: dropdown
+    id: offer
+    attributes:
+      label: Can you provide the translation?
+      options:
+        - "Yes, I will open a pull request with i18n/<code>.json"
+        - "No, this is a request"
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything about the script that matters for the board - text width, line breaking, a handwriting font with an open license. See CONTRIBUTING.md, "Adding a language".

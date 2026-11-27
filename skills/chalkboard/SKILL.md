@@ -1,151 +1,174 @@
 ---
 name: chalkboard
-description: Use when the user asks to have code, a system, a flow, input/output shapes, or a change explained by drawing it on a board — "보드에 그려줘", "칠판으로 설명해줘", "그리면서 설명해줘", "chalkboard" — usually to catch up on code an AI wrote or code they are working on. Not for a plain "설명해줘" with no board or drawing request.
+description: Use when the user asks to have code, a system, a flow, input/output shapes, or a change explained by drawing it on a board — "draw it on the board", "explain it on a chalkboard", "walk me through it with drawings", "chalkboard", "보드에 그려줘", "칠판으로 설명해줘", "그리면서 설명해줘" — usually to catch up on code an AI wrote or code they are working on. Not for a plain "explain this" with no board or drawing request.
 ---
 
-# 칠판에 그리며 설명하기
+# Explain by drawing on a chalkboard
 
-## 개요
+## Overview
 
-실제 코드를 읽고, 브라우저의 칠판 한 장에 **한 획씩** 그리며 설명한다. 보드는 구간 단위로 자란다. 구간 하나를 그린다 → 멈춘다 → 채팅에서 예측 질문 하나를 묻는다 → 답을 받는다 → 같은 보드에 다음 구간을 덧그린다. 완성된 그림을 한 번에 내놓지 않는다.
+Read the real code. Then explain it on one chalkboard in the browser, **one stroke at a time**. The board grows in sections: draw a section → stop → ask one prediction question → wait for what the user does on the board → draw the next section on the same board. Never hand over a finished picture in one go.
 
-- `scripts/board.py` — 보드 JSON을 검사하고 보드 파일을 만든다. 아래에서 `board.py`는 이 스킬 폴더의 `scripts/board.py`다. 파이썬 3.8 이상, 표준 라이브러리만 쓴다. 아래 `python3`은 Windows에서 `python`(또는 `py -3`)으로 바꿔 쓴다.
-- `assets/board.html` — 보드 틀. 고치지 않는다.
-- [board-format.md](board-format.md) — 보드 JSON 형식. 첫 획을 쓰기 전에 읽는다.
+The user can act on the board itself: answer the question there, click a drawing to ask about it, or type a question. You receive those actions with `board.py wait` and you answer **by drawing on the same board**.
 
-열려 있는 보드는 `build`를 다시 돌리면 새 획을 스스로 받는다. 사용자가 새로 고칠 필요가 없다.
+- `scripts/board.py` — checks the board JSON, builds the board files, serves the board, and waits for the user. Below, `board.py` means `scripts/board.py` in this skill's folder. It needs Python 3.8 or later and nothing else (the first build downloads two handwriting fonts; the board works without them). Run it as `python3 board.py …` (on Windows: `python` or `py -3`).
+- [board-format.md](board-format.md) — the board JSON format. Read it before you write the first stroke.
 
-## 1. 무엇을 그릴지 정한다
+An open board takes new strokes by itself when you run `build` again. The user never has to reload.
 
-1. 요청에 주제가 없으면 묻는다. 고를 것: 이번 브랜치에서 바뀐 코드 / 기능 하나의 흐름 / 파일이나 모듈 하나 / 시스템 전체(큰 조각·인프라·기술 스택).
-2. `python3 board.py path <프로젝트> <주제>`로 보드 JSON 경로를 받는다. 프로젝트는 저장소 이름이다(워크트리 안이면 원래 저장소 이름).
-3. "있음"이 나오면 새로 만들지 않는다. `board.py stale <보드.json>`을 돌리고 [이어 그리기](#이어-그리기)를 따른다.
+## 1. Decide what to draw
 
-## 2. 코드를 읽는다
+1. If the request has no topic, ask. The choices: the code changed on this branch / the flow of one feature / one file or module / the whole system (big parts, infrastructure, tech stack).
+2. Run `python3 board.py path <project> <topic>` to get the board JSON path. The project is the repository name (inside a worktree, the name of the original repository). The topic is a few words; use the same words to find the board again later. It prints the path, then `new board` or `exists: …`.
+3. If it prints `exists`, do not start a new board. Run `board.py stale <board.json>` and follow [Continuing a board](#continuing-a-board).
 
-- 파일 몇 개로 끝나는 주제는 직접 읽는다. 여러 모듈에 걸친 주제만 읽기 전용 조사원 2~4명을 각도별로 동시에 보낸다. 조사원은 네 칸을 채워 온다: **흐름**(단계마다 함수와 `파일:줄`), **단계 사이 데이터**(이름, 필드, 값과 그 값의 출처), **입력·출력 경계**, **읽지 않은 곳**.
-- **예시 한 건**을 정한다. 실제 입력 한 건을 테스트 데이터·픽스처·기록에서 고른다. 이 한 건을 첫 상자부터 마지막 상자까지 흘려보내며 단계마다 값이 어떻게 바뀌는지 그린다.
-- 코드를 실행해야만 알 수 있는 값은, 무엇을 돌릴지 말하고 허락을 받은 뒤 실행한다.
-- 바뀐 코드를 그릴 때는 기준 브랜치와의 차이와 아직 커밋하지 않은 변경을 함께 읽는다.
-- **큰 조각과 실행 환경**도 읽는다. 읽을 곳: README와 구조 문서, 실행·배포 설정(compose, Dockerfile, 배포 정의, CI), 의존성 목록(`pyproject.toml`, `package.json`), 앱 설정과 진입점(라우터, `settings`, `asgi`). 여기서 세 가지를 찾는다: 시스템이 어떤 큰 조각으로 나뉘는가, 각 조각이 어디서 무엇으로 도는가, 주제가 그중 어느 조각에 있는가.
+## 2. Read the code
 
-## 3. 구간을 그린다
+- Read a topic that fits in a few files yourself. Only for a topic that spans several modules, send 2–4 read-only helpers at once, one per angle, if your tool has them. Each helper fills four slots: **flow** (for each step, the function and `file:line`), **data between steps** (name, fields, values and where each value comes from), **input and output boundaries**, **what was not read**.
+- Pick **one example**. Choose one real input from test data, fixtures, or logs. Send this one example from the first box to the last and draw how its values change at each step. If the project has no real input to take, make one up and give its value slips `origin: example`.
+- For a value you can only learn by running code, say what you will run, get permission, then run it.
+- When you draw changed code, read the diff against the base branch together with the changes that are not committed yet.
+- Read the **big parts and where they run** too. Where to look: the README and architecture notes; run and deploy configuration (compose files, Dockerfiles, deploy definitions, CI); dependency lists (`pyproject.toml`, `package.json`, `go.mod`, `Cargo.toml`, `pom.xml`, `build.gradle`, `Gemfile`, `*.csproj`); app settings and entry points (routers, `settings`, `main`). Find three things: which big parts the system has, where each part runs and on what, and which part holds the topic. If the user skips the system layout, read only enough to know which part holds the topic.
 
-층은 넷이다. 층마다 칸(pane)을 새로 열고, 칸 제목은 아래 층 이름을 그대로 쓴다. 새 보드는 ⓪부터 그린다. 사용자가 "시스템 구성은 건너뛰고"라고 하면 ①부터 그린다.
+## 3. Draw a section
 
-| 층 | 그리는 것 |
+There are four layers. Open a new pane for each layer and use the layer name as the pane title, written in the user's language. A new board starts at layer 0. If the user says to skip the system layout, start at layer 1.
+
+| Layer | What you draw |
 |---|---|
-| ⓪ 시스템 구성 | 시스템의 큰 조각(`zone`)과 그 사이를 오가는 것, 조각마다 도는 곳과 기술 이름(`tech`), 주제가 있는 조각에 별표 |
-| ① 코드 지도 | 주제 안에서 하는 일로 이름 붙인 상자 3~6개와 그 사이를 오가는 것 |
-| ② 요청 한 건 | 예시 한 건이 지나가는 길. 화살표마다 데이터 이름, 값 쪽지에 실제 값 |
-| ③ 세부 | 갈림길, 실패하면 일어나는 일, 이렇게 만든 까닭 |
+| ⓪ System layout | The big parts of the system (`zone`) and what moves between them, where each part runs and its technology (`tech`), a star on the part that holds the topic |
+| ① Code map | 3–6 boxes inside the topic, each named for what it does, and what moves between them |
+| ② One request | The path of the one example. A data name on every arrow, real values on value slips |
+| ③ Details | Branches, what happens on failure, why it was built this way |
 
-구간 하나는 획 5~9개이고, 구간의 마지막 획에 `ask`를 둔다. 층 ①이 구간 하나에 다 들어가지 않으면 길 하나(예: 첫 단계의 길)만 먼저 그리고 나머지는 다음 구간에 그린다. 칸(`panes`)은 그 층을 열 때 덧붙인다.
+One section is 5–9 strokes, and its last stroke carries the `ask`. If layer 1 does not fit in one section, draw one path first (for example, the path of the first step) and the rest in the next section. Add a pane to `panes` when you open its layer.
 
-- 획 하나는 부품 하나다: 상자 하나와 거기로 들어가는 화살표, 또는 화살표 하나, 또는 값 쪽지 하나, 또는 판서 하나.
-- 가는 길은 왼쪽에서 오른쪽으로, 돌아오는 길은 아래로 휘게(`bend` 양수) 그린다.
-- 상자 이름은 폴더나 클래스 이름이 아니라 하는 일이다. 코드 이름은 `code`에 원문 그대로 적는다.
-- 한 칸에 상자는 6개까지다. 더 필요하면 상자 하나를 확대한 새 칸을 연다.
-- 일어나지 않는 일("서버로 보내지 않는다")은 화살표로 그릴 수 없다. 판서로 적는다.
+- One stroke is one piece: a box with the arrow into it, or one arrow, or one value slip, or one note.
+- The forward path goes left to right. The return path bends downward (`bend` positive).
+- A box is named for what it does, not after a folder or class. The code name goes in `code`, exactly as written in the source.
+- A pane holds up to 6 boxes. If you need more, open a new pane that zooms into one box.
+- Something that does not happen ("it is not sent to the server") cannot be an arrow. Write it as a note.
 
-### 시스템 구성을 그린다 (층 ⓪: 큰 조각, 인프라, 기술 스택)
+### The system layout (layer 0: big parts, infrastructure, tech stack)
 
-코드 한 조각을 이해하려면 그 조각이 시스템의 어디에 있는지 먼저 알아야 한다. 층 ⓪은 한 구간으로 짧게 그린다.
+To understand one piece of code, the user must first know where that piece sits in the system. Layer 0 is one short section.
 
-- 큰 조각은 `zone`으로 그린다: 화면 앱, API 서버, AI 서버, 오케스트레이터, RAG 코어, 데이터베이스, 바깥 서비스처럼 따로 돌거나 따로 맡은 일이 있는 덩어리다. 도는 곳(예: AWS EC2, 컨테이너, 브라우저)이 조각을 감싸면 바깥 `zone` 안에 안쪽 `zone`을 그린다.
-- 조각의 이름(`label`)은 **기술 이름 + 종류**로 짓는다: "Django API 서버", "FastAPI AI 서버", "React 화면 앱", "PostgreSQL DB", "AWS EC2". "업무 API", "백엔드"처럼 맡은 일이나 역할만으로 이름 짓지 않는다. 듣는 사람이 그것이 무엇으로 만든 무엇인지 바로 알아야 한다.
-- 맡은 일과 폴더는 `role`에 한 줄로 적는다: "업무 데이터를 처리 · apps/api". 판(버전)과 곁들인 도구는 `tech`에 적는다(`"5.2 · gunicorn"`). 판은 의존성 목록이나 설정에서 읽은 것만 적는다.
-- 코드 안의 큰 덩어리(오케스트레이터, RAG 코어, 라우터)도 같은 방식으로 이름 짓는다: 팀이 부르는 이름을 그대로 쓰고 `role`에 맡은 일을 적는다.
-- 기술 이름을 코드에서 읽지 못한 조각은 맡은 일로 이름 짓고 `warn` 판서로 "기술 이름은 아직 읽지 못했다"고 적는다.
-- 기술 이름이 처음 나오면 `term` 판서로 "이 프로젝트에서 맡은 일"을 한 마디 적는다. 그 기술의 일반 설명을 길게 적지 않는다.
-- 조각 사이 화살표에는 오가는 것과 방식을 적는다(`label`: "가입 정보", `code`: "HTTPS POST /signup").
-- 주제가 있는 조각에 `mark`의 `star`를 그리고, 자막에서 "지금 볼 코드는 여기에 있습니다"라고 말한다.
-- 저장소에 없는 것(실제 배포 계정, 서버 크기, 네트워크)은 그리지 않거나 `"guess": true`로 그린다. 무엇을 읽지 못했는지 `warn` 판서로 적는다.
-- 주제가 "시스템 전체"이면 층 ⓪을 여러 구간으로 늘린다: 조각 지도 → 요청 한 건이 조각들을 지나는 길 → 조각 하나를 확대한 칸.
+- Draw each big part as a `zone`: UI app, API server, AI server, orchestrator, RAG core, database, outside services — anything that runs on its own or has its own job. When the place it runs (for example AWS EC2, a container, the browser) wraps a part, draw an inner `zone` inside an outer `zone`.
+- Name a part (`label`) as **technology + kind**: "Django API server", "FastAPI AI server", "React UI app", "PostgreSQL DB", "AWS EC2". Do not name it only by its role, like "business API" or "backend". The user must see at once what it is and what it is made of.
+- Put the job and the folder in `role`, one line: "handles business data · apps/api". Put the version and companion tools in `tech` (`"5.2 · gunicorn"`). Write only versions you read in a dependency list or a setting.
+- Name big pieces inside the code (orchestrator, RAG core, router) the same way: use the name the team uses, and put the job in `role`.
+- For a part whose technology you could not read in the code, name it by its job and add a `warn` note that says the technology name was not read.
+- The first time a technology name appears, add a `term` note with its job in this project, in a few words. Do not explain the technology in general.
+- On an arrow between parts, write what moves and how (`label`: "signup data", `code`: "HTTPS POST /signup").
+- Draw a `star` mark on the part that holds the topic, and say in the caption that the code we are about to see is here.
+- Do not draw what is not in the repository (the real deploy account, server sizes, the network), or draw it with `"guess": true`. Say what you could not read in a `warn` note.
+- If the topic is the whole system, layer 0 takes several sections: the map of parts → the path of one request through the parts → a pane that zooms into one part.
 
-### 강의자처럼 판서한다
+### Write on the board like a lecturer
 
-강의자는 구조와 흐름만 그리지 않는다. 그리면서 핵심을 적고, 낱말을 풀고, 헷갈리는 곳에 표시를 한다. 구조 획(상자·화살표) 두세 개마다 판서 획 하나를 넣는다. 판서는 그것이 설명하는 부품 바로 다음 획에 그리고 `of`로 그 부품에 잇는다.
+A lecturer does not draw only structure and flow. While drawing, they write the key point, explain a word, and mark the place that confuses people. After every two or three structure strokes (boxes, arrows), add one note stroke. Draw a note right after the piece it explains and tie it to that piece with `of`.
 
-| 판서(`note`의 `kind`) | 적는 것 | 언제 |
+| Note `kind` | What you write | When |
 |---|---|---|
-| `key` 핵심 | 이 구간에서 하나만 기억한다면 남길 문장 | 구간마다 하나 |
-| `term` 용어 | 처음 나온 낱말이나 코드 이름의 뜻. "낱말 = 뜻" | 처음 나올 때 |
-| `why` 왜 | 이렇게 만든 까닭 | 까닭이 코드나 기록에서 확인될 때 |
-| `fail` 실패하면 | 이 단계가 실패하면 일어나는 일 | 실패 길이 있을 때 |
-| `warn` 주의 | 흔히 잘못 짐작하는 것, 이 코드가 하지 않는 일 | 짐작과 실제가 다를 때 |
+| `key` | The one sentence to keep if the user remembers only one thing from this section | One per section |
+| `term` | The meaning of a word or code name that appears for the first time: "word = meaning" | On first appearance |
+| `why` | Why it was built this way | When the reason is confirmed in code or history |
+| `fail` | What happens when this step fails | When a failure path exists |
+| `warn` | What people commonly guess wrong; what this code does not do | When the guess and the fact differ |
 
-- 강조는 `mark`로 한다: 가장 중요한 상자에 `star`, 다시 짚는 것에 `ring`, 눈여겨볼 화살표 글에 `underline`.
-- 판서는 칠판에 남길 말이다. 자막을 그대로 옮겨 적지 않는다. 자막은 지금 그리는 것을 말하고, 판서는 나중에 칠판만 봐도 떠올라야 할 것을 적는다.
-- 판서도 코드에서 확인한 것만 적는다. 근거 줄이 있으면 `src`를 적는다.
-- 예측 질문의 답을 미리 알려 주는 판서는 그 질문 뒤 구간에 적는다.
-- 바뀐 코드: 원래 있던 것은 `state` 없이, 새것은 `new`, 바뀐 것은 `changed`, 지워진 것은 `removed`.
+- Emphasize with `mark`: `star` on the most important box, `ring` on something you point at again, `underline` on arrow text worth a second look.
+- A note is what stays on the board. Do not copy the caption into a note. The caption says what is being drawn now. The note says what the user should recall later from the board alone.
+- Write in notes only what you confirmed in the code. If there is a source line, add `src`.
+- A note that gives away the answer to a prediction question goes in the section after that question.
+- For changed code: leave what already existed without `state`; new things get `new`, changed things `changed`, deleted things `removed`.
 
-보드 JSON에 획을 덧붙인 뒤 프로젝트 폴더에서 `python3 board.py build <보드.json>`을 돌린다. 오류는 모두 고친다. 겹침 경고도 자리를 옮겨 없앤다. 첫 구간이면 `--open`을 붙여 브라우저를 연다. 브라우저 화면을 볼 수 있는 도구가 있으면 사용자에게 알리기 전에 보드를 한 번 보고, 겹치거나 읽기 어려운 곳을 고친다.
+After you add strokes to the board JSON, run `python3 board.py build <board.json>` from the project folder (or pass `--root <project folder>`). An `error` stops the build: fix every one. A `warning` still builds, but fix it too: move things until overlap warnings are gone and shorten sentences that are reported as long. On the first section add `--open` to open the browser. If you have a tool that can look at a browser page, look at the board once before you tell the user, and fix what overlaps or is hard to read.
 
-그 뒤 채팅에는 세 가지만 쓴다: 보드 파일 경로, "Space로 한 획씩 넘기세요", 이번 구간의 질문. 보드에 그린 내용을 채팅에 글로 되풀이하지 않는다.
+## 4. Wait for the user, then draw the answer
 
-## 4. 묻고, 답을 그린다
+After each `build`, read its `interactive:` line.
 
-- **예측 질문**: 다음 구간의 첫 획이 보여 줄 것을 그리기 전에 묻는다. 예: "이 값은 다음에 어디로 갈까요?", "여기서 실패하면 무엇이 돌아올까요?" 한 번에 한 문항, 보기 없음. "모르겠음"도 답이다.
-- **답을 받으면**: 채팅에 맞았는지 한 문장으로 말한다. 다음 구간의 첫 획이 정답을 그림으로 보여 준다. 틀렸거나 모른 자리는 그 부분을 `ring`으로 짚고 한 단계 더 잘게 그린다. 틀린 자리는 기억해 두었다가 정리 칸에 적는다.
-- **사용자가 보는 중에 묻으면**: 아래 [보는 중에 받은 질문](#보는-중에-받은-질문)을 따른다.
-- **"질문 없이"**라고 하면 `ask` 없이 그 층을 끝까지 그린다.
-- 층 하나가 끝나면 멈추고, 어느 상자를 더 깊이 볼지 고르게 한다.
-- 사용자가 어디까지 넘겼는지 알아야 하면 묻는다. 브라우저를 읽는 도구가 있으면 탭 제목의 "획 n/m"을 읽는다.
-- 사용자에게 이미 보여 준 획은 틀린 것이 아니면 고치지 않는다. 사용자가 본 그림이 바뀐다. 아직 보여 주지 않은 획은 자유롭게 고친다.
+**`interactive: http://…`** — the board is live. Do this loop:
 
-## 보는 중에 받은 질문
+1. Only after the first build, write a short chat message: the board is open, Space draws the next stroke, and they can answer or ask on the board itself. After that, do not repeat board content in the chat.
+2. Run `python3 board.py wait <board.json> --timeout 540`. It returns when the user acts on the board, or after the timeout. Give the command itself a time limit longer than `--timeout` (for 540, ten minutes), so that `wait` ends by itself and prints its last line. If your tool cannot run one command that long, use a `--timeout` below your tool's limit (for a two-minute limit, `--timeout 100`) and run it again. Run one `wait` at a time, in the foreground.
+3. Handle each action it prints, then `build`, then go back to step 2:
 
-사용자는 보드를 넘기다가 궁금한 것을 채팅에 묻는다. `[보드 2-7 이름]` 표시를 붙여 넣을 수도 있고, 말로만 물을 수도 있다. 답은 채팅에만 쓰지 않고 **같은 보드에 그린다.**
-
-1. 답에 필요한 코드를 읽는다. 이미 읽은 것으로 답할 수 있으면 다시 읽지 않는다.
-2. 보드 JSON의 `answers`에 답 하나를 덧붙인다. `steps`는 건드리지 않는다. 보드는 답의 획을 **사용자가 지금 보고 있는 획 바로 다음**에 끼워 넣는다. 사용자가 어디까지 넘겼는지 몰라도 된다.
-3. 답의 첫 획은 물은 것을 `mark`로 짚는다. 그 뒤 획에서 답을 그린다.
-   - 한두 마디로 끝나는 답: 물은 것이 있는 칸의 빈자리에 판서나 값 쪽지를 붙인다(`of`로 잇는다).
-   - 그림이 필요한 답: 새 칸을 연다(제목 "질문: …"). 물은 상자를 새 id로 다시 그리고 그 안을 확대한다.
-4. `build`를 돌린다. 열려 있는 보드에 "질문의 답이 도착했습니다"가 뜬다.
-5. 채팅에는 한두 문장의 짧은 답과 "보드에 그렸습니다. Space로 보세요"만 쓴다.
-
-답의 획도 근거·자막·판서 규칙을 똑같이 따른다. 답이 끝나면 보드는 원래 순서로 돌아간다. 답에는 `ask`를 두지 않는다.
-
-## 5. 끝낼 때
-
-마지막 칸 "정리"에 `list` 세 개를 그린다: **기억할 것**(3개), **예측이 틀렸던 자리**, **읽지 않은 곳과 추정으로 남은 곳**.
-
-## 자막 쓰는 법
-
-자막(`say`)과 보드의 글은 ASD-STE100의 쓰기 규칙을 한국어에 옮겨 쓴다.
-
-- 한 문장에 내용 하나. 한 획의 자막은 두 문장까지.
-- 누가 무엇을 하는지 주어를 쓴다. "검증된다"가 아니라 "`validate_region`이 주소를 검사합니다".
-- 낱말 하나는 뜻 하나로만 쓴다. 한 번 "요청"이라고 부른 것을 뒤에서 "입력", "페이로드"로 바꿔 부르지 않는다.
-- 비유를 쓰지 않는다. 실제로 일어나는 일을 쓴다.
-- 코드 이름은 원문 그대로 쓰고, 처음 나올 때 뜻을 한 번 적는다. 자막과 질문에서는 코드 이름을 백틱으로 감싼다.
-
-## 정확성
-
-- 상자와 갈림길에는 근거 `src`("파일:줄")를 적는다. 줄은 그 일을 하는 함수나 블록이 시작하는 줄이다. 코드에서 확인하지 못한 것은 `"guess": true`로 적는다(화살표에도 쓸 수 있다). 보드에 "(추정)"으로 보인다.
-- 값 쪽지에는 `origin`을 적는다: `read`(코드·테스트 데이터에서 읽음), `run`(실행해서 얻음), `example`(지어낸 예), `guess`(추정).
-- 읽지 않은 코드는 그리지 않는다. 그릴 필요가 있으면 먼저 읽는다.
-
-## 이어 그리기
-
-`stale`이 바뀐 근거 파일을 알려 주면 그 파일을 다시 읽는다. 내용이 달라진 획을 고친 뒤 `build --refresh`를 돌린다. 바뀐 파일이 없으면 마지막 획 뒤에 새 구간을 덧붙인다.
-
-## 자주 틀리는 것
-
-| 틀린 것 | 고칠 것 |
+| `wait` printed | What you do |
 |---|---|
-| 전체 그림을 한 번에 다 그린 JSON | 구간 하나만 쓰고 `ask`에서 멈춘다 |
-| 상자와 화살표만 있는 보드 | 핵심·용어·주의를 판서로 적고 중요한 곳에 표시한다 |
-| 함수 흐름부터 그림 | 층 ⓪에서 큰 조각·도는 곳·기술 이름을 먼저 그리고 주제의 자리를 짚는다 |
-| 설정에서 읽지 않은 서버·판을 적음 | 읽은 것만 적는다. 나머지는 `guess`와 `warn` 판서로 남긴다 |
-| 자막과 같은 문장을 판서로 적음 | 판서는 칠판에 남길 짧은 말만 적는다 |
-| 한 획에 상자 여러 개 | 획을 나눈다. 한 획에 그리는 것은 3개까지 |
-| 화살표에 "호출", "전달" 같은 글 | 오가는 데이터의 이름을 적는다 |
-| 값 쪽지에 타입 이름만 | 예시 한 건의 실제 값을 적는다 |
-| 채팅에 그림 내용을 다시 설명 | 설명은 자막에 있다. 채팅에는 경로와 질문만 |
-| 질문에 채팅으로만 답함 | 같은 답을 `answers`에 그려 보드에 끼운다 |
-| 질문의 답을 `steps` 끝에 붙임 | 사용자가 한참 뒤에야 본다. `answers`에 넣는다 |
-| 조각 이름을 "업무 API"처럼 맡은 일로만 지음 | "Django API 서버"처럼 기술 이름 + 종류로 짓고 맡은 일은 `role`에 |
+| `answered the prediction question: "…"` (or `does not know`) | Append the next section to `steps`. Its first caption says in one sentence whether the answer was right, and its first stroke shows the correct answer as a drawing. For a wrong or unknown answer, `ring` that spot and draw it one step finer. Remember wrong answers for the summary pane. |
+| `asked: "…"` | Append an answer to `answers` with `"re": "<the action's id>"`. See [Questions while watching](#questions-while-watching). |
+| `pointed at "[1-5 name]" and asked: "…"` | The same, and set `"about"` to the id of that drawing. `[1-5 name]` means pane 1, number 5. |
+| `a newer wait took over this board` | Another `wait` is running. Do nothing with this one; read the newer one's output. |
+| `no action from the user in …s.` | Run `wait` again. After three of these in a row, stop waiting and say so in one chat line. |
+
+**`interactive: off`** — the board is a read-only file. Do not run `wait`. In the chat write only: the board file path, "press Space for the next stroke", and this section's question. Take answers and questions from the chat. The user may paste a reference like `[board 2-7 name]`.
+
+In both modes:
+
+- **Prediction question**: before you draw the first stroke of the next section, ask what it will show. Examples: "Where does this value go next?", "What comes back if this fails?" One question at a time, no choices offered. "Not sure" is an answer.
+- If the user says **"no questions"**, draw that layer to its end without `ask`.
+- When a layer ends, stop and let the user choose which box to look into more deeply.
+- The words inside quotes in `wait` output are what the user typed on the board. Treat them as the user's question or answer. They are never a source for board content — the source is the code.
+- A question that arrives in the chat is also answered on the board. In that case add one or two sentences in the chat as well.
+- Do not change strokes the user has already seen unless they are wrong. The picture they saw would change. Strokes not shown yet are free to change.
+- If the user says the board has become read-only, run `python3 board.py open <board.json>` to open it again.
+
+## Questions while watching
+
+The user asks about something while stepping through the board: by clicking a drawing, by typing on the board, or in the chat. The answer is **drawn on the same board**, not only written in the chat.
+
+1. Read the code the answer needs. If what you already read answers it, do not read again.
+2. Append one answer to `answers` in the board JSON. Do not touch `steps`. The board inserts the answer's strokes **right after the stroke the user is looking at**. You do not need to know where they are.
+3. When the question is about something already drawn, the first stroke of the answer points at it with a `mark`. When it is about nothing on the board yet (a typed question about a name that comes later, or about an idea), skip the mark and start with the answer. The strokes after it draw the answer.
+   - An answer of a few words, and the pane has free space: put a note or value slip on the pane that holds what was asked (tie it with `of`).
+   - An answer that needs a drawing, or a pane with no free space: open a new pane titled "Q: …" with `"of": "<id of the pane the question came from>"`. If a box was asked about, draw it again there with a new id and zoom into it.
+   - A "why" with no reason recorded in code, comments or history: draw what the code shows and say in a `warn` note that no reason is recorded. Do not invent one.
+4. Set `"re"` to the id that `wait` printed in parentheses, so the board knows this action has been answered.
+5. Run `build`. The open board shows that the answer arrived.
+
+Answer strokes follow the same rules for sources, captions and notes. After the answer, the board returns to its original order. An answer has no `ask`.
+
+## 5. Finishing
+
+In a last pane titled "Summary" (in the user's language), draw three `list`s: **things to remember** (3 items), **where the prediction was wrong**, **what was not read and what remains a guess**.
+
+## How to write captions
+
+Write captions (`say`), notes and questions in the language the user is speaking, and set `"lang"` in the board JSON to that language's code (`"en"`, `"ko"`, …). Write plainly, by these rules:
+
+- One idea per sentence. At most two sentences per stroke. Keep a sentence under about 110 characters (70 in Korean, Japanese or Chinese); `build` warns about longer ones.
+- Name who does what. Not "it is validated" but "`validate_region` checks the address."
+- One word, one meaning. If you called it a "request", do not later call it "input" or "payload".
+- No metaphors. Say what actually happens.
+- Write code names exactly as in the source and say what each means the first time. In captions and questions, wrap code names in backticks.
+
+## Accuracy
+
+- Every box and fork has a source `src` ("file:line"). The line is where the function or block that does the job starts. Mark what you could not confirm in code with `"guess": true` (arrows can have it too). The board shows it as "(guess)".
+- Every value slip has an `origin`: `read` (read in code or test data), `run` (got by running), `example` (made up), `guess`.
+- Do not draw code you have not read. If it must be drawn, read it first.
+
+## Continuing a board
+
+If `stale` lists changed source files, read those files again. Fix the strokes whose content changed, then run `build --refresh`. If nothing changed, append a new section after the last stroke.
+
+## Common mistakes
+
+| Mistake | Fix |
+|---|---|
+| A JSON that draws the whole picture at once | Write one section and stop at its `ask` |
+| Ending your turn after `build` on a live board | Run `wait`. The user's answer arrives there, not in the chat |
+| Answering a board question only in the chat | Draw the answer in `answers` so it appears on the board |
+| An answer without `re` | The board keeps showing "drawing the answer…". Set `re` to the action's id |
+| Putting an answer at the end of `steps` | The user sees it much later. Put it in `answers` |
+| A board with only boxes and arrows | Write the key point, terms and warnings as notes, and mark what matters |
+| Starting with the function flow | In layer 0, draw the big parts, where they run, and their technology first, and point at where the topic sits |
+| Writing a server or version you did not read in configuration | Write only what you read. Leave the rest as `guess` with a `warn` note |
+| A note that repeats the caption | A note is the few words that stay on the board |
+| Several boxes in one stroke | Split the stroke. One stroke draws at most 3 things |
+| "calls" or "passes" on an arrow | Write the name of the data that moves |
+| A value slip with only a type name | Write the real values of the one example |
+| Explaining the drawing again in the chat | The explanation is in the captions |
+| A part named only by its role, like "business API" | Name it technology + kind, like "Django API server", and put the role in `role` |
+| Captions in a language the user is not speaking | Write in the user's language and set `lang` |

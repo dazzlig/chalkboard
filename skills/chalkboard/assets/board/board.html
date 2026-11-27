@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="@lang">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>chalkboard</title>
+<style>/*@include style.css*/</style>
+</head>
+<body data-mode="file">
+
+<header class="top">
+  <h1 id="title" data-t="ui.loading"></h1>
+  <div class="strip" id="strip" role="group" data-t-label="ui.panes"></div>
+  <span id="stale"></span>
+  <span id="listen" hidden><i></i><b></b></span>
+  <button type="button" id="notesBtn" class="btn" aria-expanded="false" aria-controls="notes">
+    <svg aria-hidden="true" viewBox="0 0 20 20" width="16" height="16"><path d="M5 3h10v14H5zM8 7h5M8 10h5M8 13h3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    <span data-t="ui.notes"></span>
+  </button>
+</header>
+
+<main class="stage">
+  <div class="frame" id="frame">
+    <svg id="svg" viewBox="-22 -26 1364 654" role="img" data-t-label="ui.svg">
+      <defs><pattern id="grain" width="320" height="320" patternUnits="userSpaceOnUse"><image id="grainimg" width="320" height="320"/></pattern></defs>
+      <g id="layer"></g>
+      <g id="ink"></g>
+    </svg>
+
+    <div class="cap" id="cap">
+      <p id="q" hidden></p>
+      <p id="say" aria-live="polite" aria-atomic="true"></p>
+
+      <div class="slip float" id="slip" hidden>
+        <p class="tag" data-t="ui.ask.label"></p>
+        <p id="ask"></p>
+        <form id="answer" class="row">
+          <label class="vh" for="answerText" data-t="ui.ask.field"></label>
+          <input id="answerText" type="text" autocomplete="off" data-t-placeholder="ui.ask.placeholder">
+          <button type="submit" class="btn solid" data-t="ui.ask.submit"></button>
+          <button type="button" class="btn" id="dunno" data-t="ui.ask.dunno"></button>
+        </form>
+        <p id="askChat" class="mute" data-t="ui.ask.chat" hidden></p>
+        <p id="answered" class="mute" hidden></p>
+      </div>
+
+      <form id="askfree" class="row float" hidden>
+        <label class="vh" for="freeText" data-t="ui.tool.ask"></label>
+        <input id="freeText" type="text" autocomplete="off" data-t-placeholder="ui.free.placeholder">
+        <button type="submit" class="btn solid" data-t="ui.free.submit"></button>
+      </form>
+
+      <p id="wait" hidden><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span data-t="ui.listen.busy"></span></p>
+      <p id="status" role="status"></p>
+    </div>
+
+    <div class="tray" id="tray">
+      <div class="tools" id="tools" role="toolbar" data-t-label="ui.tools" aria-controls="svg" focusgroup="toolbar wrap">
+        <button type="button" class="tool" id="askToggle" aria-expanded="false" aria-controls="askfree" data-t-label="ui.tool.ask" data-t-title="ui.tool.ask" hidden>
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 5.500h14a1.500 1.500 0 0 1 1.500 1.500v8.500a1.500 1.500 0 0 1-1.500 1.500h-6.500L8 20.500V17H5a1.500 1.500 0 0 1-1.500-1.500V7A1.500 1.500 0 0 1 5 5.500z"/></svg>
+        </button>
+        <button type="button" class="tool" id="auto" aria-pressed="false" data-t-label="ui.tool.auto" data-t-title="ui.tool.auto">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 5.500v13l10.500-6.500z"/></svg>
+        </button>
+        <button type="button" class="tool" id="font" data-t-label="ui.font" data-t-title="ui.font">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 18l4.500-12h1L14 18M5.700 14h6.600M16 18v-5.500a2 2 0 0 1 4 0V18M16 15.500h4"/></svg>
+        </button>
+      </div>
+      <div class="timeline" id="timeline" role="group" data-t-label="ui.timeline"></div>
+      <div class="nav">
+        <span id="count"></span>
+        <button type="button" id="prev" class="btn" data-t-label="ui.prev">←</button>
+        <button type="button" id="next" class="btn solid"><span data-t="ui.next"></span> <kbd>Space</kbd></button>
+      </div>
+    </div>
+  </div>
+</main>
+
+<aside id="notes" data-t-label="ui.notes" inert>
+  <div class="noteshead">
+    <div class="notetabs" role="group" data-t-label="ui.notes">
+      <button type="button" data-tab="log" aria-pressed="true" data-t="ui.notes.log"></button>
+      <button type="button" data-tab="items" aria-pressed="false" data-t="ui.notes.items"></button>
+    </div>
+    <button type="button" id="notesClose" data-t-label="ui.notes.close">×</button>
+  </div>
+  <ol id="log" class="list"></ol>
+  <ol id="items" class="list" hidden></ol>
+  <p class="notesfoot" id="legend" hidden>
+    <span style="--sw:var(--chalk)" data-t="ui.legend.base"></span>
+    <span style="--sw:var(--new)" data-t="ui.legend.new"></span>
+    <span style="--sw:var(--changed)" data-t="ui.legend.changed"></span>
+    <span style="--sw:var(--removed)" data-t="ui.legend.removed"></span>
+  </p>
+</aside>
+
+<!-- The menu opens at the pointer: this zero-size element is moved there and anchors it. -->
+<span id="menuAt" aria-hidden="true"></span>
+<div id="menu" popover="auto" role="dialog" data-t-label="ui.menu.label">
+  <p id="menuRef"></p>
+  <input id="menuText" type="text" autocomplete="off" data-t-placeholder="ui.menu.input" data-t-label="ui.menu.input">
+  <!-- Nested, not on the popover itself. Roles come from focusgroup; shell.js adds them where it is unsupported. -->
+  <div id="menuItems" focusgroup="menu nomemory" data-t-label="ui.menu.label">
+    <button type="button" data-kind="what" data-t="ui.menu.what"></button>
+    <button type="button" data-kind="more" data-t="ui.menu.more"></button>
+    <button type="button" data-kind="why" data-t="ui.menu.why"></button>
+    <button type="button" data-kind="origin" data-t="ui.menu.origin"></button>
+    <hr>
+    <button type="button" class="minor" data-copy="src" data-t="ui.menu.src"></button>
+    <button type="button" class="minor" data-copy="ref" data-t="ui.menu.ref"></button>
+  </div>
+</div>
+
+<script>window.__chalkI18n = /*@i18n*/{};</script>
+<script>/*@include core.js*/</script>
+<script>/*@include draw.js*/</script>
+<script>/*@include play.js*/</script>
+<script>/*@include link.js*/</script>
+<script>/*@include shell.js*/</script>
+</body>
+</html>

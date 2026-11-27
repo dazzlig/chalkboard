@@ -1,5 +1,6 @@
 {
   "title": "칠판 보드가 만들어지는 길",
+  "lang": "ko",
   "project": "chalkboard",
   "topic": "보드가-만들어지는-길",
   "panes": [
@@ -35,7 +36,7 @@
           "row": 0,
           "label": "획 검사",
           "code": "Builder.run",
-          "src": "skills/chalkboard/scripts/board.py:450"
+          "src": "skills/chalkboard/scripts/board.py:460"
         },
         {
           "type": "arrow",
@@ -60,7 +61,7 @@
           "kind": "fail",
           "text": "오류가 하나라도 있으면 보드 파일을 쓰지 않는다",
           "of": "check",
-          "src": "skills/chalkboard/scripts/board.py:634"
+          "src": "skills/chalkboard/scripts/board.py:656"
         }
       ]
     },
@@ -75,7 +76,7 @@
           "row": 0,
           "label": "보드 파일 쓰기",
           "code": "cmd_build",
-          "src": "skills/chalkboard/scripts/board.py:623"
+          "src": "skills/chalkboard/scripts/board.py:642"
         },
         {
           "type": "arrow",
@@ -104,13 +105,13 @@
           "kind": "why",
           "text": "근거 파일 해시를 .lock.json에 남긴다 → 코드가 바뀐 획에 ⚠",
           "of": "write",
-          "src": "skills/chalkboard/scripts/board.py:639"
+          "src": "skills/chalkboard/scripts/board.py:665"
         }
       ]
     },
     {
       "pane": "map",
-      "say": "브라우저의 보드는 1.5초마다 내용 파일을 다시 읽습니다.",
+      "say": "서버는 내용 파일이 바뀌면 열린 보드에 알립니다. 보드의 `reload`가 내용 파일을 다시 읽습니다.",
       "ask": "보드가 열려 있는 동안 build를 다시 돌리면, 사용자는 무엇을 해야 새 획을 볼까요?",
       "draw": [
         {
@@ -119,8 +120,8 @@
           "col": 4,
           "row": 2.4,
           "label": "브라우저에서 한 획씩 보기",
-          "code": "load",
-          "src": "skills/chalkboard/assets/board.html:530"
+          "code": "reload",
+          "src": "skills/chalkboard/assets/board/link.js:20"
         },
         {
           "type": "arrow",
@@ -134,7 +135,7 @@
     },
     {
       "pane": "map",
-      "say": "아무것도 하지 않아도 됩니다. `setInterval`이 새 내용 파일을 받아 다음 획으로 이어 줍니다.",
+      "say": "아무것도 하지 않아도 됩니다. 보드가 서버의 알림을 받아 새 내용 파일을 읽고 다음 획으로 이어 줍니다.",
       "draw": [
         {
           "type": "note",
@@ -144,7 +145,7 @@
           "span": 1.8,
           "kind": "key",
           "text": "build를 다시 돌리면 열린 보드가 스스로 새 획을 받는다",
-          "src": "skills/chalkboard/assets/board.html:538"
+          "src": "skills/chalkboard/assets/board/link.js:92"
         }
       ]
     },
@@ -160,7 +161,7 @@
           "span": 1.8,
           "kind": "term",
           "text": "획 = 자막 하나 + 그림 3개까지",
-          "src": "skills/chalkboard/board-format.md:36"
+          "src": "skills/chalkboard/board-format.md:43"
         }
       ]
     }

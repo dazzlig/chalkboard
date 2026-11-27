@@ -1,0 +1,34 @@
+name: Bug report
+description: Something in chalkboard does not work as described
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: What `board.py` printed (build errors, the `interactive:` line, `wait` output). Remove anything private.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: chalkboard version
+      description: The `version` in `.claude-plugin/plugin.json`
+    validations:
+      required: true
+  - type: input
+    id: tool
+    attributes:
+      label: AI tool
+      placeholder: Claude Code 2.x, Codex, ...
+  - type: input
+    id: system
+    attributes:
+      label: OS, Python and browser
+      placeholder: Windows 11, Python 3.12, Edge 142

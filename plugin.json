@@ -1,0 +1,14 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "chalkboard",
+  "version": "2.0.0",
+  "description": "Explains code and systems by drawing them stroke by stroke on a chalkboard in the browser. The user can answer and ask on the board, and the answers are drawn there too.",
+  "author": {
+    "name": "dazzlig",
+    "url": "https://github.com/dazzlig"
+  },
+  "homepage": "https://github.com/dazzlig/chalkboard",
+  "repository": "https://github.com/dazzlig/chalkboard",
+  "license": "MIT",
+  "keywords": ["chalkboard", "explain", "code-walkthrough", "diagram", "learning"]
+}
