@@ -22,10 +22,9 @@ import sys
 import urllib.request
 from pathlib import Path
 
-from chalk import i18n
+from chalk import i18n, page
 
 SKILL = Path(__file__).resolve().parent.parent
-TEMPLATE = SKILL / "assets" / "board.html"
 BOARDS = Path(os.environ.get("CHALKBOARD_HOME", str(Path.home() / "boards")))
 FONTS = {
     "Gaegu-Regular.ttf": "https://raw.githubusercontent.com/google/fonts/main/ofl/gaegu/Gaegu-Regular.ttf",
@@ -661,7 +660,7 @@ def cmd_build(a):
     data_js = '{"rev":"%s",%s' % (hashlib.sha1(body.encode()).hexdigest()[:10], body[1:])
     src.with_suffix(".data.js").write_text(f"window.__chalk({data_js});\n", encoding="utf-8")
     html = src.with_suffix(".html")
-    shutil.copyfile(TEMPLATE, html)
+    html.write_text(page.assemble(data["lang"]), encoding="utf-8")
     ensure_fonts()
     n_ask = sum(1 for s in data["steps"] if s["ask"])
     print(f"board built: {html}")

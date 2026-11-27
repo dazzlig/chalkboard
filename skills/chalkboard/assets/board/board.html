@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="@lang">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>보드</title>
+<style>/*@include style.css*/</style>
+</head>
+<body>
+<header>
+  <h1 id="title">보드를 불러오는 중</h1>
+  <div class="panes" id="panes" role="group" aria-label="칸"></div>
+  <span id="stale"></span>
+  <details id="listbox">
+    <summary>이 칸에 그린 것</summary>
+    <ol id="items"></ol>
+  </details>
+</header>
+<main>
+  <div class="frame">
+    <svg id="svg" viewBox="-22 -26 1364 654" role="img" aria-label="칠판 그림. 같은 내용이 '이 칸에 그린 것' 목록과 아래 자막에 글로 있습니다.">
+      <defs><pattern id="grain" width="320" height="320" patternUnits="userSpaceOnUse"><image id="grainimg" width="320" height="320"/></pattern></defs>
+      <g id="layer"></g>
+    </svg>
+  </div>
+</main>
+<footer>
+  <div class="ctl">
+    <button type="button" id="prev" aria-label="이전 획">←</button>
+    <button type="button" id="next">다음 획</button>
+    <span id="count"></span>
+  </div>
+  <div>
+    <p id="q" hidden></p>
+    <p id="say" aria-live="polite" aria-atomic="true"></p>
+    <p id="ask" hidden></p>
+    <p id="end" hidden>여기까지 그렸습니다. 채팅에서 이어 가면 새 획이 이 보드에 도착합니다.</p>
+  </div>
+  <div class="meta">
+    <p id="status" role="status"></p>
+    <span id="legend" hidden><span style="--sw:var(--chalk)">흰색 원래 있던 것</span><span style="--sw:var(--new)">노랑 새로 생긴 것</span><span style="--sw:var(--changed)">주황 바뀐 것</span><span style="--sw:var(--removed)">빨강 줄 지워진 것</span></span>
+    <span><kbd>Space</kbd> 다음 · <kbd>←</kbd> 이전 · 그림을 누르면 채팅에 붙일 표시를 복사</span>
+    <button type="button" id="font">글씨 바꾸기</button>
+  </div>
+</footer>
+<script>window.__chalkI18n = /*@i18n*/{};</script>
+<script>/*@include core.js*/</script>
+<script>/*@include draw.js*/</script>
+<script>/*@include play.js*/</script>
+<script>/*@include link.js*/</script>
+<script>/*@include shell.js*/</script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+/* shell.js */
+(() => {
+  'use strict';
+})();
