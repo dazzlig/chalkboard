@@ -51,6 +51,7 @@
   "ui.listen.off": "Paused",
   "ui.listen.hint": "Sent. Send any message in the chat and the answer will be drawn here.",
   "ui.offline": "Read-only board. Ask in the chat.",
+  "ui.sent": "Sent.",
   "ui.sendfail": "Could not send. Your text is still here.",
   "ui.copied": "Copied: {text}",
   "ui.copyfail": "Could not copy. Type this yourself: {text}",

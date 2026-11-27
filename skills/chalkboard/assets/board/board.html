@@ -94,16 +94,21 @@
   </p>
 </aside>
 
-<div id="menu" popover="auto" role="menu" data-t-label="ui.menu.label">
+<!-- The menu opens at the pointer: this zero-size element is moved there and anchors it. -->
+<span id="menuAt" aria-hidden="true"></span>
+<div id="menu" popover="auto" role="dialog" data-t-label="ui.menu.label">
   <p id="menuRef"></p>
   <input id="menuText" type="text" autocomplete="off" data-t-placeholder="ui.menu.input" data-t-label="ui.menu.input">
-  <button type="button" role="menuitem" data-kind="what" data-t="ui.menu.what"></button>
-  <button type="button" role="menuitem" data-kind="more" data-t="ui.menu.more"></button>
-  <button type="button" role="menuitem" data-kind="why" data-t="ui.menu.why"></button>
-  <button type="button" role="menuitem" data-kind="origin" data-t="ui.menu.origin"></button>
-  <hr class="sep">
-  <button type="button" role="menuitem" class="minor" data-copy="src" data-t="ui.menu.src"></button>
-  <button type="button" role="menuitem" class="minor" data-copy="ref" data-t="ui.menu.ref"></button>
+  <!-- Nested, not on the popover itself. Roles come from focusgroup; shell.js adds them where it is unsupported. -->
+  <div id="menuItems" focusgroup="menu nomemory" data-t-label="ui.menu.label">
+    <button type="button" data-kind="what" data-t="ui.menu.what"></button>
+    <button type="button" data-kind="more" data-t="ui.menu.more"></button>
+    <button type="button" data-kind="why" data-t="ui.menu.why"></button>
+    <button type="button" data-kind="origin" data-t="ui.menu.origin"></button>
+    <hr>
+    <button type="button" class="minor" data-copy="src" data-t="ui.menu.src"></button>
+    <button type="button" class="minor" data-copy="ref" data-t="ui.menu.ref"></button>
+  </div>
 </div>
 
 <script>window.__chalkI18n = /*@i18n*/{};</script>

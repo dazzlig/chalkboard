@@ -76,8 +76,20 @@
       if (again) again.focus({ preventScroll: true });
     }
     const selected = strip.querySelector('[aria-pressed="true"]');
-    if (selected) selected.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (selected) selected.scrollIntoView({ block: 'nearest', inline: 'nearest', container: 'nearest' });
+    if (stripEdges) {
+      stripEdges.disconnect();
+      if (strip.firstElementChild) { stripEdges.observe(strip.firstElementChild); stripEdges.observe(strip.lastElementChild); }
+    }
   }
+  // Where scroll-driven animations are missing, mark which edges of the strip hide more panes.
+  const stripEdges = CSS.supports('animation-timeline', 'scroll()') ? null : new IntersectionObserver(entries => {
+    const strip = $('strip');
+    for (const { target, intersectionRatio } of entries) {
+      if (target === strip.firstElementChild) strip.classList.toggle('more-start', intersectionRatio < 1);
+      if (target === strip.lastElementChild) strip.classList.toggle('more-end', intersectionRatio < 1);
+    }
+  }, { root: $('strip'), threshold: 1, rootMargin: '1px' });
 
   // ---------- caption band ----------
   const sentAnswers = new Map(); // step id -> what the user answered there
@@ -129,14 +141,16 @@
   document.documentElement.dataset.font = store.get('chalk:font') || 'a';
 
   // One tab stop for the toolbar, arrow keys inside it. Browsers with focusgroup do this themselves.
-  if (!Object.hasOwn(HTMLElement.prototype, 'focusGroup')) {
+  const nativeFocusgroup = 'focusGroup' in HTMLElement.prototype;
+  if (!nativeFocusgroup) {
     const tools = () => [...$('tools').querySelectorAll('.tool:not([hidden])')];
     const rove = target => tools().forEach(b => { b.tabIndex = b === target ? 0 : -1; });
     const first = () => rove(tools().find(b => b.tabIndex === 0) || tools()[0]);
     $('tools').addEventListener('focusin', e => rove(e.target.closest('.tool')));
     $('tools').addEventListener('keydown', e => {
       const list = tools(), i = list.indexOf(document.activeElement);
-      const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: list.length - 1 }[e.key];
+      const step = getComputedStyle($('tools')).direction === 'rtl' ? -1 : 1;
+      const to = { ArrowRight: i + step, ArrowLeft: i - step, Home: 0, End: list.length - 1 }[e.key];
       if (i < 0 || to == null) return;
       e.preventDefault();
       list[(to + list.length) % list.length].focus();
@@ -203,8 +217,11 @@
 
   // ---------- sending ----------
   async function send(action) {
-    try { return await link.send(action); }
-    catch { notice(t('ui.sendfail')); return null; }
+    try {
+      const out = await link.send(action);
+      notice(t(out.listen === 'off' ? 'ui.listen.hint' : 'ui.sent'));
+      return out;
+    } catch { notice(t('ui.sendfail')); return null; }
   }
 
   // answering the prediction question
@@ -250,43 +267,72 @@
   // pointing at a drawing
   const shortRef = ref => '[' + ref.slice(ref.indexOf(' ') + 1); // "[board 1-5 name]" -> "[1-5 name]"
   let picked = null;
+  const menu = $('menu'), menuItems = $('menuItems');
+  const menuButtons = () => [...menuItems.querySelectorAll('button:not([hidden])')];
   function pick(g, x, y) {
     if (!live) { copy(g.dataset.ref); return; }
     picked = g;
-    const menu = $('menu');
     $('menuRef').textContent = shortRef(g.dataset.ref);
     $('menuText').value = '';
-    menu.querySelector('[data-kind="origin"]').hidden = g.dataset.type !== 'value';
-    menu.querySelector('[data-copy="src"]').hidden = !g.dataset.src;
-    menu.showPopover();
-    const r = menu.getBoundingClientRect();
-    menu.style.left = Math.max(8, Math.min(innerWidth - r.width - 8, x + 10)) + 'px';
-    menu.style.top = Math.max(8, Math.min(innerHeight - r.height - 8, y + 10)) + 'px';
-    $('menuText').focus();
+    menuItems.querySelector('[data-kind="origin"]').hidden = g.dataset.type !== 'value';
+    menuItems.querySelector('[data-copy="src"]').hidden = !g.dataset.src;
+    // The menu is anchored to a zero-size element that we move to the pointer.
+    const at = $('menuAt');
+    at.style.left = x + 'px';
+    at.style.top = y + 'px';
+    menu.showPopover({ source: at });
+    if (!CSS.supports('position-area', 'block-end')) { // no anchor positioning: place it from script
+      const r = menu.getBoundingClientRect();
+      menu.style.left = Math.max(8, Math.min(innerWidth - r.width - 8, x + 8)) + 'px';
+      menu.style.top = Math.max(8, Math.min(innerHeight - r.height - 8, y + 8)) + 'px';
+    }
+    $('menuText').focus(); // it is a small dialog: the question field comes first
   }
   layer.addEventListener('click', e => {
     const g = e.target.closest('.el[data-ref]');
     if (g) pick(g, e.clientX, e.clientY);
   });
-  $('menu').addEventListener('click', e => {
+  menuItems.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b || !picked) return;
-    $('menu').hidePopover();
+    menu.hidePopover();
     if (b.dataset.copy === 'src') copy(picked.dataset.src);
     else if (b.dataset.copy === 'ref') copy(picked.dataset.ref);
     else send({ type: 'point', ref: shortRef(picked.dataset.ref), kind: b.dataset.kind });
   });
-  $('menu').addEventListener('keydown', e => {
-    const stops = [$('menuText'), ...$('menu').querySelectorAll('button:not([hidden])')];
-    const i = stops.indexOf(document.activeElement);
-    if (e.key === 'ArrowDown') { e.preventDefault(); stops[(i + 1) % stops.length].focus(); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); stops[(i - 1 + stops.length) % stops.length].focus(); }
-    else if (e.key === 'Enter' && document.activeElement === $('menuText')) {
+  // Hover follows focus, so the pointer and the arrow keys highlight the same item.
+  menuItems.addEventListener('pointermove', e => {
+    const b = e.target.closest('button');
+    if (b && b !== document.activeElement) b.focus({ preventScroll: true });
+  });
+  // Browsers with focusgroup give the items their roles and arrow keys. Elsewhere we do.
+  if (!nativeFocusgroup) {
+    menuItems.setAttribute('role', 'menu');
+    for (const b of menuItems.querySelectorAll('button')) b.setAttribute('role', 'menuitem');
+    menuItems.addEventListener('keydown', e => {
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      const items = menuButtons(), i = items.indexOf(document.activeElement);
+      if (i < 0) return;
+      e.preventDefault();
+      const to = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (i + (e.key === 'ArrowUp' ? -1 : 1) + items.length) % items.length;
+      items[to].focus({ preventScroll: true });
+    });
+    const oneStop = target => menuButtons().forEach((b, i) => { b.tabIndex = (target ? b === target : i === 0) ? 0 : -1; });
+    menuItems.addEventListener('focusin', e => oneStop(e.target.closest('button')));
+    menu.addEventListener('toggle', e => { if (e.newState === 'open') oneStop(null); });
+  }
+  menu.addEventListener('keydown', e => {
+    const inField = document.activeElement === $('menuText');
+    if (inField && e.key === 'ArrowDown') { e.preventDefault(); menuButtons()[0].focus(); }
+    else if (inField && e.key === 'Enter') {
       e.preventDefault();
       const text = $('menuText').value.trim();
       if (!text || !picked) return;
-      $('menu').hidePopover();
+      menu.hidePopover();
       send({ type: 'point', ref: shortRef(picked.dataset.ref), text });
+    } else if (e.key === 'Tab' && (e.shiftKey ? inField : !inField)) {
+      e.preventDefault(); // Tab leaves: close, and focus goes back to where it was before the menu opened
+      menu.hidePopover();
     }
   });
 
@@ -298,10 +344,7 @@
     $('wait').hidden = !(link.pending.size && link.listen !== 'off');
   }
   on('listen', showLink);
-  on('pending', e => {
-    showLink();
-    if (e.sent && link.listen === 'off') notice(t('ui.listen.hint'));
-  });
+  on('pending', showLink);
   on('log', () => { const st = Chalk.state(); if (st) { buildLog(st); showCaption(st); } });
   on('offline', () => notice(t('ui.offline')));
   on('nodata', url => { $('say').textContent = t('ui.nodata', { url }); });

@@ -163,7 +163,7 @@
   addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing || e.defaultPrevented) return;
     const tgt = e.target.closest ? e.target : document.body;
-    if (tgt.closest('input, textarea, select, [contenteditable], [role="menu"]')) return; // typing is not navigation
+    if (tgt.closest('input, textarea, select, [contenteditable], [popover], [role="menu"]')) return; // typing is not navigation
     const onControl = tgt.closest('button, summary, a');
     if (onControl && (e.key === ' ' || e.key === 'Enter')) return; // leave it to the control
     if (onControl && tgt.closest('[role="toolbar"], [role="tablist"]') && /^(Arrow|Home|End)/.test(e.key)) return;
