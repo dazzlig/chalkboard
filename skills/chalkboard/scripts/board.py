@@ -22,6 +22,8 @@ import sys
 import urllib.request
 from pathlib import Path
 
+from chalk import i18n
+
 SKILL = Path(__file__).resolve().parent.parent
 TEMPLATE = SKILL / "assets" / "board.html"
 BOARDS = Path(os.environ.get("CHALKBOARD_HOME", str(Path.home() / "boards")))
@@ -35,9 +37,8 @@ W, H = COLS * CW, ROWS * CH + 10
 MAX_BOXES = 6
 MAX_DRAW = 3
 STATES = {"base", "new", "changed", "removed"}
-ORIGINS = {"read": "", "run": "", "example": "예시", "guess": "추정"}
-NOTE_HEADS = {"key": "★ 핵심", "term": "용어", "why": "왜", "fail": "실패하면", "warn": "주의", "info": ""}
-NOTE_KINDS = set(NOTE_HEADS)
+ORIGINS = {"read", "run", "example", "guess"}
+NOTE_KINDS = {"key", "term", "why", "fail", "warn", "info"}
 MARKS = {"ring", "underline", "star"}
 SRC_RE = re.compile(r"^(?P<file>[^:]+):(?P<line>\d+)(-\d+)?$")
 
@@ -128,6 +129,10 @@ class Builder:
         self.b = board
         self.root = root
         self.errors, self.warns = [], []
+        self.lang = board.get("lang", "ko")  # 1.0 보드에는 lang 이 없다. 그 보드는 한국어다
+        self.t = i18n.load(self.lang)
+        if i18n.pick(self.lang) != str(self.lang).lower().split("-")[0]:
+            self.warn("보드", f"lang \"{self.lang}\" 의 사전이 없다. 보드의 고정 글은 영어로 나온다")
         self.shapes = {}      # id -> 도형(화살표가 붙는 자리)
         self.id_pane = {}
         self.placed = {}      # pane -> [(id, rect)]
@@ -193,7 +198,7 @@ class Builder:
                 src = src.split("/")[-1]
             out.append(src)
         elif e.get("guess"):
-            out.append("(추정)")
+            out.append("(" + self.t["origin.guess"] + ")")
         return out
 
     def tether(self, where, e, rect):
@@ -264,7 +269,7 @@ class Builder:
             if e.get("src"):
                 sub = short_src(e["src"])
             elif e.get("guess"):
-                sub = "(추정)"
+                sub = "(" + self.t["origin.guess"] + ")"
             role = e.get("role", "")
             if role and tw(role, 17) > w - 28:
                 self.err(where, f"role \"{role}\" 이 구역보다 길다. 줄여라")
@@ -335,7 +340,7 @@ class Builder:
             mx, my = 0.25 * x1 + 0.5 * cx + 0.25 * x2, 0.25 * y1 + 0.5 * cy + 0.25 * y2
             label, code = e.get("label", ""), e.get("code", "")
             if e.get("guess"):
-                code = (code + " (추정)").strip()
+                code = (code + " (" + self.t["origin.guess"] + ")").strip()
             if not label and not code:
                 self.err(where, "label(오가는 것의 이름)이나 code 가 필요하다")
             need = max(tw(label, 21) + 22, tw(code, 12, True)) + 12
@@ -388,7 +393,7 @@ class Builder:
             self.place(where, pane, eid, rect)
             self.shapes[eid] = {"kind": "rect", "cx": x + w / 2, "cy": y + h / 2, "hw": w / 2, "hh": h / 2}
             out.update(x=x, y=y, w=w, h=h, title=e.get("title", ""), lines=lines, sub=sub,
-                       src=e.get("src", ""), tag=ORIGINS.get(origin, ""), tether=self.tether(where, e, rect))
+                       src=e.get("src", ""), tag=self.t.get("origin." + str(origin), ""), tether=self.tether(where, e, rect))
             name = e.get("title", "")
 
         elif typ == "note":
@@ -417,7 +422,7 @@ class Builder:
             self.notes = getattr(self, "notes", {})
             self.notes[pane] = self.notes.get(pane, 0) + 1
             out.update(x=x, y=y, w=w, h=h, kind=kind, lines=lines, sub=sub, src=e.get("src", ""),
-                       fs=fs, pitch=pitch, head=NOTE_HEADS.get(kind, ""), lw=[round(tw(ln, fs)) for ln in lines],
+                       fs=fs, pitch=pitch, head=self.t.get("note." + str(kind), ""), lw=[round(tw(ln, fs)) for ln in lines],
                        tether=self.tether(where, e, rect))
             name = text[:14]
 
@@ -486,7 +491,7 @@ class Builder:
             answers_out.append({"key": key, "q": q, "anchor": max(cands) if cands else len(steps_out) - 1, "steps": asteps})
         self.answers_out = answers_out
         self.finish_checks(b, panes, steps_out)
-        return {"title": b.get("title", ""), "project": b.get("project", ""), "topic": b.get("topic", ""),
+        return {"title": b.get("title", ""), "lang": self.lang, "project": b.get("project", ""), "topic": b.get("topic", ""),
                 "panes": [{"id": p.get("id"), "title": p.get("title")} for p in panes], "steps": steps_out,
                 "answers": answers_out, "size": [W, H]}
 
@@ -511,7 +516,7 @@ class Builder:
             for j, e in enumerate(draw, 1):
                 o = self.element(f"{where}-{j}", pane, e)
                 if o:
-                    o["ref"] = f"[보드 {pane_ids.index(pane) + 1}-{o['n']} {o['name']}]" if "n" in o else ""
+                    o["ref"] = f"[{self.t['ref.board']} {pane_ids.index(pane) + 1}-{o['n']} {o['name']}]" if "n" in o else ""
                     els.append(o)
             return {"pane": pane, "say": say, "ask": s.get("ask", ""), "draw": els}
 
