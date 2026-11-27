@@ -1,9 +1,10 @@
 import json
+import re
 import unittest
 
 from helpers import build_data, load_board
 
-from chalk import i18n
+from chalk import i18n, page
 
 
 class Dictionaries(unittest.TestCase):
@@ -56,6 +57,33 @@ class BuilderLanguage(unittest.TestCase):
         data, bld = build_data(b)
         self.assertEqual(bld.errors, [])
         self.assertEqual(data["steps"][0]["draw"][0]["subs"][-1], "(guess)")
+
+
+class UiStrings(unittest.TestCase):
+    def sources(self):
+        return [f for f in page.ASSETS.glob("*.*") if f.suffix in (".js", ".html", ".css")]
+
+    def test_every_key_used_in_js_and_html_exists(self):
+        en = i18n.load("en")
+        used = set()
+        for f in self.sources():
+            text = f.read_text(encoding="utf-8")
+            # whole literal keys only: t('ui.menu.' + kind) builds its key at run time and is not checked here
+            used |= set(re.findall(r"""(?:Chalk\.t|\bt)\(\s*['"]([a-z][\w.]*\w)['"]\s*[,)]""", text))
+            used |= set(re.findall(r'data-t(?:-[a-z]+)?="([\w.]+)"', text))
+        self.assertGreater(len(used), 10)
+        self.assertEqual(used - set(en), set())
+
+    def test_no_korean_left_in_page_sources(self):
+        for f in self.sources():
+            self.assertIsNone(re.search("[가-힣]", f.read_text(encoding="utf-8")), f.name)
+
+    def test_placeholders_match_between_languages(self):
+        en = i18n.load("en")
+        for lang in i18n.available():
+            other = i18n.load(lang)
+            for key, text in en.items():
+                self.assertEqual(sorted(re.findall(r"\{(\w+)\}", text)), sorted(re.findall(r"\{(\w+)\}", other[key])), (lang, key))
 
 
 if __name__ == "__main__":

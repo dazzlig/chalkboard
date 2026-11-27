@@ -22,7 +22,7 @@
     };
   }
 
-  // ---------- 손그림 ----------
+  // ---------- hand-drawn shapes ----------
   function stroke(c, d, len, cls, par) {
     const n = S('path', { d, class: 'stk ' + (cls || '') }, c.g);
     c.tl.push({ k: 's', n, d: Math.max(110, Math.min(650, len * 1.1)), par });
@@ -57,11 +57,12 @@
   }
   const hit = (c, e) => S('rect', { x: e.x, y: e.y, width: e.w, height: e.h, class: 'hit' }, c.g);
   const badge = (c, e) => mono(c, e.x - 2, e.y - 7, String(e.n), 11, 'start', 'badge');
-  const subText = e => (e.stale ? '⚠ 낡음 ' : '') + e.sub;
+  const staleMark = () => Chalk.t('ui.stale.mark') + ' ';
+  const subText = e => (e.stale ? staleMark() : '') + e.sub;
   function subs(c, e) {
     e.subs.forEach((ln, i) => {
       const last = i === e.subs.length - 1;
-      mono(c, e.x + e.w / 2, e.y + e.h + 17 + 15 * i, (last && e.stale ? '⚠ 낡음 ' : '') + ln, 12, 'middle', last && e.stale ? 'stale' : '', e.src);
+      mono(c, e.x + e.w / 2, e.y + e.h + 17 + 15 * i, (last && e.stale ? staleMark() : '') + ln, 12, 'middle', last && e.stale ? 'stale' : '', e.src);
     });
   }
   function tether(c, e) {
@@ -80,7 +81,7 @@
       hand(c, e.x + 12, e.y + 24, e.label, 22, 'start', e.n);
       if (e.tech) mono(c, e.tx, e.y + 23, e.tech, 12, 'start', 'tech');
       if (e.role) hand(c, e.x + 14, e.y + 46, e.role, 17);
-      if (e.sub) mono(c, e.x + e.w - 8, e.y + e.h - 7, (e.stale ? '⚠ 낡음 ' : '') + e.sub, 11, 'end', e.stale ? 'stale' : '', e.src);
+      if (e.sub) mono(c, e.x + e.w - 8, e.y + e.h - 7, (e.stale ? staleMark() : '') + e.sub, 11, 'end', e.stale ? 'stale' : '', e.src);
     },
     box(c, e) {
       hit(c, e); rect(c, e.x, e.y, e.w, e.h);
@@ -170,7 +171,7 @@
       for (const e of s.draw) {
         if (!draw[e.type]) continue;
         const P = paneG[s.pane];
-        const g = S('g', { class: `el off t-${e.type} s-${e.state}` + (e.kind ? ` k-${e.kind}` : ''), 'data-step': i, 'data-ref': e.ref || null }, e.type === 'value' ? P.b : P.a);
+        const g = S('g', { class: `el off t-${e.type} s-${e.state}` + (e.kind ? ` k-${e.kind}` : ''), 'data-step': i, 'data-ref': e.ref || null, 'data-id': e.id, 'data-type': e.type, 'data-src': e.src || null }, e.type === 'value' ? P.b : P.a);
         draw[e.type]({ g, r: rng(e.id + D.title), tl }, e);
       }
       stepTL.push(tl);
