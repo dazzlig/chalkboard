@@ -518,7 +518,9 @@ class Builder:
             if len(sentences) > 2:
                 self.warn(where, f"the caption has {len(sentences)} sentences. Keep it to two per step")
             for sen in sentences:
-                if len(sen) > 70:
+                # Wide scripts (Korean, Japanese, Chinese) say more per character, so their limit is lower.
+                wide = sum(1 for ch in sen if ord(ch) > 0x2E7F)
+                if len(sen) > (70 if wide * 2 > len(sen) else 110):
                     self.warn(where, f"long sentence ({len(sen)} characters): \"{sen[:30]}...\"")
             draw = s.get("draw") or []
             if len(draw) > MAX_DRAW:

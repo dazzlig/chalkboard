@@ -48,6 +48,23 @@ class BuildFixture(unittest.TestCase):
         self.assertTrue(bld.errors)
 
 
+class CaptionLength(unittest.TestCase):
+    def warns(self, say, lang):
+        b = load_board()
+        b["lang"] = lang
+        b["steps"][0]["say"] = say
+        return [w for w in build_data(b)[1].warns if "long sentence" in w]
+
+    def test_latin_sentences_may_be_longer_than_cjk_ones(self):
+        english = "The browser sends the signup data to the server and waits for the reply to arrive."  # 83 characters
+        self.assertEqual(self.warns(english, "en"), [])
+        self.assertEqual(len(self.warns("x" * 111 + ".", "en")), 1)
+
+    def test_korean_sentences_keep_the_70_limit(self):
+        self.assertEqual(len(self.warns("가" * 71 + ".", "ko")), 1)
+        self.assertEqual(self.warns("가" * 60 + ".", "ko"), [])
+
+
 class BuildCli(TempHome):
     def test_build_writes_three_files(self):
         p = self.put()
