@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <radialGradient id="board" cx="50%" cy="42%" r="70%">
+      <stop offset="0" stop-color="#3a6352"/>
+      <stop offset="1" stop-color="#21392f"/>
+    </radialGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a06a3c"/>
+      <stop offset="1" stop-color="#6e4324"/>
+    </linearGradient>
+    <!-- 손으로 그은 듯 살짝 흔들리는 선 -->
+    <filter id="hand" x="-10%" y="-10%" width="120%" height="120%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.035" numOctaves="2" seed="7" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="9" xChannelSelector="R" yChannelSelector="G" result="d"/>
+      <!-- 분필 결: 선을 군데군데 옅게 -->
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="1" seed="3" result="grain"/>
+      <feColorMatrix in="grain" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -2.2 1.9" result="mask"/>
+      <feComposite in="d" in2="mask" operator="in"/>
+    </filter>
+    <filter id="dust"><feGaussianBlur stdDeviation="28"/></filter>
+  </defs>
+
+  <!-- 나무 테 -->
+  <rect x="24" y="24" width="976" height="976" rx="210" fill="url(#wood)"/>
+  <!-- 칠판 -->
+  <rect x="92" y="92" width="840" height="840" rx="150" fill="url(#board)"/>
+  <!-- 지운 자국 -->
+  <g filter="url(#dust)" fill="#ffffff" opacity="0.07">
+    <ellipse cx="330" cy="700" rx="230" ry="70"/>
+    <ellipse cx="700" cy="250" rx="200" ry="60"/>
+  </g>
+
+  <g filter="url(#hand)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <!-- 상자 → 상자 -->
+    <rect x="170" y="318" width="250" height="190" rx="14" stroke="#f4f1e8" stroke-width="24"/>
+    <rect x="604" y="318" width="250" height="190" rx="14" stroke="#f4f1e8" stroke-width="24"/>
+    <path d="M438 413 L574 413" stroke="#f4f1e8" stroke-width="24"/>
+    <path d="M536 372 L584 413 L536 454" stroke="#f4f1e8" stroke-width="24"/>
+    <!-- 핵심 판서: 손글씨 두 줄과 노란 밑줄 -->
+    <path d="M178 626 q30 -22 60 0 t60 0 t60 0 t60 0 t60 0" stroke="#f4f1e8" stroke-width="16" opacity="0.9"/>
+    <path d="M178 690 q30 -22 60 0 t60 0 t60 0" stroke="#f4f1e8" stroke-width="16" opacity="0.9"/>
+    <path d="M170 748 L560 740" stroke="#f2cf4f" stroke-width="20"/>
+    <!-- 별표 -->
+    <path d="M846 214 L866 268 L922 270 L878 304 L894 358 L846 326 L798 358 L814 304 L770 270 L826 268 Z" stroke="#f2cf4f" stroke-width="16"/>
+  </g>
+
+  <!-- 분필 한 자루 -->
+  <g transform="rotate(-14 760 790)">
+    <rect x="650" y="770" width="230" height="48" rx="16" fill="#f4f1e8"/>
+    <rect x="650" y="770" width="54" height="48" rx="16" fill="#dcd6c6"/>
+  </g>
+</svg>

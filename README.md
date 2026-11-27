@@ -1,4 +1,4 @@
-# chalkboard
+# <img src=".claude-plugin/icon.png" alt="" width="44" align="top"> chalkboard
 
 코드와 시스템을 **브라우저 칠판에 한 획씩 그리며 설명**하는 AI 코딩 도구용 스킬입니다. AI가 쓴 코드, 처음 보는 저장소, 이번 브랜치의 변경을 따라잡을 때 씁니다.
 
@@ -65,7 +65,7 @@ skills/chalkboard/
   scripts/board.py    보드 검사·생성 (path · build · stale · open)
   assets/board.html   보드 화면 틀
 .claude-plugin/       Claude Code 플러그인·마켓플레이스 정보
-docs/                 README 그림과 그 보드 JSON
+docs/                 README 그림과 그 보드 JSON, 아이콘 원본(icon.svg)
 ```
 
 위 그림의 보드는 [docs/example-board.json](docs/example-board.json)입니다. 다시 만들려면 이 파일을 `~/boards/chalkboard/`에 복사하고 저장소 최상위에서 `python3 skills/chalkboard/scripts/board.py build ~/boards/chalkboard/example-board.json --open`을 실행합니다.
