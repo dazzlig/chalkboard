@@ -3,7 +3,7 @@ import re
 import shutil
 import unittest
 
-from helpers import FIXTURES, TempHome, build_data, load_board, run_cli
+from helpers import FIXTURES, REPO, TempHome, build_data, load_board, run_cli
 
 ROOT = str(FIXTURES / "project")
 
@@ -83,6 +83,33 @@ class BuildCli(TempHome):
         target.write_text(target.read_text(encoding="utf-8") + "# changed\n", encoding="utf-8")
         r = run_cli("stale", str(p), "--root", str(project), home=self.home)
         self.assertIn("app/pipeline.py", r.stdout)
+
+
+class EnglishOutput(TempHome):
+    def test_no_korean_in_cli_output(self):
+        p = self.put()
+        b = json.loads(p.read_text(encoding="utf-8"))
+        b["steps"][0]["draw"][0].pop("src")
+        b["steps"][1]["pane"] = "nope"
+        p.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+        r = run_cli("build", str(p), "--root", ROOT, home=self.home)
+        out = r.stdout + r.stderr
+        self.assertIn('error - step 1-1 "json":', out)
+        self.assertIn('error - step 2: pane "nope"', out)
+        self.assertIsNone(re.search("[가-힣]", out), out)
+
+    def test_successful_build_speaks_english(self):
+        r = self.build(self.put())
+        self.assertTrue(r.stdout.startswith("board built: "), r.stdout)
+        self.assertIsNone(re.search("[가-힣]", r.stdout), r.stdout)
+
+    def test_path_says_new_board(self):
+        r = run_cli("path", "demo", "a topic", home=self.home)
+        self.assertEqual(r.stdout.splitlines()[1], "new board")
+
+    def test_no_korean_messages_left_in_source(self):
+        src = (REPO / "skills" / "chalkboard" / "scripts" / "board.py").read_text(encoding="utf-8")
+        self.assertEqual(re.findall("[가-힣]+", src), [])
 
 
 if __name__ == "__main__":
