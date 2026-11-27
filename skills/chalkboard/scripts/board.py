@@ -465,6 +465,10 @@ class Builder:
         pane_ids = [p.get("id") for p in panes]
         if not panes or len(set(pane_ids)) != len(pane_ids) or not all(p.get("title") for p in panes):
             self.err("board", "panes must be a list where each pane has its own id and a title")
+        for p in panes:
+            of = p.get("of")
+            if of and (of not in pane_ids or of == p.get("id")):
+                self.err(f"pane \"{p.get('id')}\"", f"of \"{of}\" must be the id of another pane (the pane the question came from)")
         self.id_step, self.cur_main = {}, None
         steps_out = []
         for i, s in enumerate(b.get("steps") or [], 1):
@@ -491,12 +495,15 @@ class Builder:
             if not asteps and not self.errors:
                 self.err(f"answer {k}", "steps is empty. An answer must be drawn on the board")
             cands = [self.id_step[r] for r in [a.get("about"), *sorted(refs)] if self.id_step.get(r) is not None]
-            key = hashlib.sha1(json.dumps(a, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:8]
-            answers_out.append({"key": key, "q": q, "anchor": max(cands) if cands else len(steps_out) - 1, "steps": asteps})
+            # "re" only links the answer to the user's action. It must not move an answer the user already saw.
+            body = {k: v for k, v in a.items() if k != "re"}
+            key = hashlib.sha1(json.dumps(body, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:8]
+            answers_out.append({"key": key, "q": q, "re": str(a.get("re") or ""),
+                                "anchor": max(cands) if cands else len(steps_out) - 1, "steps": asteps})
         self.answers_out = answers_out
         self.finish_checks(b, panes, steps_out)
         return {"title": b.get("title", ""), "lang": self.lang, "project": b.get("project", ""), "topic": b.get("topic", ""),
-                "panes": [{"id": p.get("id"), "title": p.get("title")} for p in panes], "steps": steps_out,
+                "panes": [{"id": p.get("id"), "title": p.get("title"), "of": p.get("of") or ""} for p in panes], "steps": steps_out,
                 "answers": answers_out, "size": [W, H]}
 
     def one_step(self, where, s, pane_ids):

@@ -112,5 +112,43 @@ class EnglishOutput(TempHome):
         self.assertEqual(re.findall("[가-힣]+", src), [])
 
 
+class NewFields(unittest.TestCase):
+    def board_with_answer(self):
+        b = load_board()
+        b["panes"].append({"id": "qa1", "title": "Q: lock", "of": "map"})
+        b["answers"] = [{"q": "what is the lock?", "about": "n_why", "re": "a1b2c3d4",
+                         "steps": [{"pane": "qa1", "say": "It stores hashes.",
+                                    "draw": [{"type": "note", "id": "qa_n", "col": 0, "row": 0, "text": "hashes"}]}]}]
+        return b
+
+    def test_fields_pass_through(self):
+        data, bld = build_data(self.board_with_answer())
+        self.assertEqual(bld.errors, [])
+        self.assertEqual(data["panes"][1]["of"], "map")
+        self.assertEqual(data["panes"][0]["of"], "")
+        self.assertEqual(data["answers"][0]["re"], "a1b2c3d4")
+
+    def test_boards_without_the_fields_get_empty_values(self):
+        data, _ = build_data()
+        self.assertEqual(data["panes"][0]["of"], "")
+
+    def test_of_must_name_another_pane(self):
+        b = self.board_with_answer()
+        b["panes"][1]["of"] = "nope"
+        self.assertEqual(len(build_data(b)[1].errors), 1)
+        b["panes"][1]["of"] = "qa1"
+        self.assertEqual(len(build_data(b)[1].errors), 1)
+
+    def test_re_does_not_change_the_answer_key(self):
+        b = self.board_with_answer()
+        k1 = build_data(b)[0]["answers"][0]["key"]
+        b["answers"][0]["re"] = "ffffffff"
+        self.assertEqual(build_data(b)[0]["answers"][0]["key"], k1)
+        del b["answers"][0]["re"]
+        data = build_data(b)[0]
+        self.assertEqual(data["answers"][0]["key"], k1)
+        self.assertEqual(data["answers"][0]["re"], "")
+
+
 if __name__ == "__main__":
     unittest.main()
