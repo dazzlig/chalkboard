@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>보드</title>
+<style>
+@font-face { font-family: "Chalk A"; src: url("../_assets/Gaegu-Regular.ttf") format("truetype"); font-display: swap; }
+@font-face { font-family: "Chalk B"; src: url("../_assets/NanumPenScript-Regular.ttf") format("truetype"); font-display: swap; }
+:root {
+  color-scheme: dark;
+  --board: #20392f; --frame: #6b4a2f; --bg: #121c18;
+  --chalk: #f4f1e8; --dim: #b9c4bd;
+  --new: #ffd75e; --changed: #ffab6b; --removed: #ff8f8f; --why: #9be3c3; --fail: #ff9db5; --term: #9fd3ff;
+  --paper: #fff4bf; --ink: #26221a;
+  --hand: "Chalk A", "Chalk B", "Noto Sans KR", "Malgun Gothic", sans-serif;
+  --hand-scale: 1;
+  --mono: "D2Coding", "Cascadia Mono", Consolas, "Noto Sans Mono CJK KR", monospace;
+  --ui: Pretendard, "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
+}
+:root[data-font="b"] { --hand: "Chalk B", "Chalk A", "Noto Sans KR", sans-serif; --hand-scale: 1.36; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { display: grid; grid-template-rows: auto 1fr auto; background: var(--bg); color: var(--chalk); font-family: var(--ui); }
+
+header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: .5rem 1rem; }
+h1 { margin: 0; font-size: 1.1rem; font-weight: 600; }
+.panes { display: flex; gap: .25rem; overflow-x: auto; }
+button { font: inherit; color: inherit; background: #1d2b26; border: 1px solid #3b4d46; border-radius: 6px; padding: .3rem .7rem; min-block-size: 2rem; min-inline-size: 2rem; cursor: pointer; }
+button:hover { background: #26382f; }
+:where(button, summary):focus-visible { outline: 3px solid var(--new); outline-offset: 2px; }
+.panes button { position: relative; flex: none; }
+.panes button[aria-pressed="true"]::after { content: ""; position: absolute; inset: auto 0 0; border-block-end: 3px solid var(--new); }
+#stale { color: var(--removed); font-size: .9rem; }
+details { position: relative; margin-inline-start: auto; }
+summary { cursor: pointer; padding: .3rem .5rem; border-radius: 6px; }
+#items { position: absolute; inset-inline-end: 0; z-index: 2; margin: .25rem 0 0; padding: .5rem; list-style: none; background: #17231f; border: 1px solid #3b4d46; border-radius: 8px; max-block-size: 60vh; overflow: auto; inline-size: max-content; max-inline-size: min(28rem, 90vw); }
+#items button { display: block; inline-size: 100%; text-align: start; border: 0; background: none; font-family: var(--mono); font-size: .85rem; }
+#items button:hover { background: #26382f; }
+
+main { min-block-size: 0; padding: 0 1rem; }
+.frame { block-size: 100%; border: 10px solid var(--frame); border-radius: 6px; box-shadow: inset 0 0 70px rgb(0 0 0 / .4);
+  background: radial-gradient(ellipse at 28% 18%, rgb(255 255 255 / .05), transparent 55%), radial-gradient(ellipse at 80% 85%, rgb(255 255 255 / .04), transparent 50%), var(--board); }
+svg { display: block; inline-size: 100%; block-size: 100%; }
+
+.off { display: none; }
+.grain { pointer-events: none; }
+.el { --c: var(--chalk); cursor: copy; }
+.el.s-new { --c: var(--new); }
+.el.s-changed { --c: var(--changed); }
+.el.s-removed { --c: var(--removed); }
+.el.k-why { --c: var(--why); }
+.el.k-fail, .el.k-warn { --c: var(--fail); }
+.el.k-key { --c: var(--new); }
+.el.k-term { --c: var(--term); }
+.el.t-mark { --c: var(--new); pointer-events: none; }
+.el.t-zone { --c: #a8c6ff; }
+.stk.zline { stroke-width: 1.7; opacity: .8; }
+.stk.zline.p2 { opacity: .3; }
+.mono.tech { fill: var(--term); font-weight: 700; }
+.el.lit { filter: drop-shadow(0 0 5px #fff); }
+.stk { fill: none; stroke: var(--c); stroke-width: 2.5; stroke-linecap: round; }
+.stk.p2 { stroke-width: 1.4; opacity: .5; }
+.stk.ring { stroke-width: 3.4; }
+.dot { fill: none; stroke: var(--dim); stroke-width: 1.4; stroke-dasharray: 2 6; stroke-linecap: round; }
+.hit { fill: transparent; }
+.hitline { fill: none; stroke: transparent; stroke-width: 18; }
+text { white-space: pre; user-select: none; }
+.hand { font-family: var(--hand); font-size: calc(var(--fs) * var(--hand-scale)); fill: var(--c); }
+.hand .bn { font-family: var(--mono); font-size: 11px; fill: var(--dim); }
+.mono { font-family: var(--mono); fill: var(--dim); }
+.mono.stale { fill: var(--removed); }
+.mono.nhead { fill: var(--c); opacity: .9; }
+.badge { font-size: 11px; opacity: .85; }
+.sheet { fill: var(--paper); filter: drop-shadow(2px 3px 2px rgb(0 0 0 / .4)); }
+.tape { fill: rgb(255 255 255 / .5); }
+.paper .mono { fill: var(--ink); }
+.paper .ptitle { font-weight: 700; }
+.paper .ptag { fill: #b3261e; font-weight: 700; }
+.paper .psub { fill: #6b6455; }
+.paper .psub.stale { fill: #b3261e; }
+
+footer { display: grid; grid-template-columns: auto 1fr; grid-template-rows: 8.5rem auto; gap: .25rem 1rem; align-items: start; padding: .6rem 1rem .8rem; }
+footer > div:nth-child(2) { overflow: auto; max-block-size: 8.5rem; }
+.ctl { display: flex; gap: .4rem; align-items: center; }
+#count { font-size: .85rem; color: var(--dim); white-space: nowrap; }
+#say { margin: 0; font-size: 1.2rem; line-height: 1.5; }
+#q { margin: 0 0 .2rem; font-size: .9rem; color: var(--term); }
+#ask { margin: .3rem 0 0; padding: .5rem .8rem; border-inline-start: 4px solid var(--new); background: #2a2a1a; border-radius: 4px; font-size: 1.1rem; }
+#ask small, #end { color: var(--dim); font-size: .9rem; }
+#end { margin: .3rem 0 0; }
+.meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .2rem 1.5rem; font-size: .8rem; color: var(--dim); min-block-size: 1.2rem; }
+#status { margin: 0; color: var(--new); order: 9; margin-inline-start: auto; }
+#legend span::before { content: ""; display: inline-block; inline-size: .7em; block-size: .7em; border-radius: 50%; background: var(--sw); margin-inline-end: .3em; }
+#legend span { margin-inline-end: .8em; }
+code { font-family: var(--mono); font-size: .92em; color: var(--new); }
+kbd { font-family: var(--mono); border: 1px solid #3b4d46; border-radius: 4px; padding: 0 .3em; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">보드를 불러오는 중</h1>
+  <div class="panes" id="panes" role="group" aria-label="칸"></div>
+  <span id="stale"></span>
+  <details id="listbox">
+    <summary>이 칸에 그린 것</summary>
+    <ol id="items"></ol>
+  </details>
+</header>
+<main>
+  <div class="frame">
+    <svg id="svg" viewBox="-22 -26 1364 654" role="img" aria-label="칠판 그림. 같은 내용이 '이 칸에 그린 것' 목록과 아래 자막에 글로 있습니다.">
+      <defs><pattern id="grain" width="320" height="320" patternUnits="userSpaceOnUse"><image id="grainimg" width="320" height="320"/></pattern></defs>
+      <g id="layer"></g>
+    </svg>
+  </div>
+</main>
+<footer>
+  <div class="ctl">
+    <button type="button" id="prev" aria-label="이전 획">←</button>
+    <button type="button" id="next">다음 획</button>
+    <span id="count"></span>
+  </div>
+  <div>
+    <p id="q" hidden></p>
+    <p id="say" aria-live="polite" aria-atomic="true"></p>
+    <p id="ask" hidden></p>
+    <p id="end" hidden>여기까지 그렸습니다. 채팅에서 이어 가면 새 획이 이 보드에 도착합니다.</p>
+  </div>
+  <div class="meta">
+    <p id="status" role="status"></p>
+    <span id="legend" hidden><span style="--sw:var(--chalk)">흰색 원래 있던 것</span><span style="--sw:var(--new)">노랑 새로 생긴 것</span><span style="--sw:var(--changed)">주황 바뀐 것</span><span style="--sw:var(--removed)">빨강 줄 지워진 것</span></span>
+    <span><kbd>Space</kbd> 다음 · <kbd>←</kbd> 이전 · 그림을 누르면 채팅에 붙일 표시를 복사</span>
+    <button type="button" id="font">글씨 바꾸기</button>
+  </div>
+</footer>
+<script>
+(() => {
+  'use strict';
+  const NS = 'http://www.w3.org/2000/svg';
+  const $ = id => document.getElementById(id);
+  const svg = $('svg'), layer = $('layer');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch { /* 저장 못 해도 보드는 동작한다 */ } },
+  };
+  const base = location.href.split(/[?#]/)[0];
+  const dataUrl = base.replace(/\.html?$/, '.data.js');
+  const posKey = 'chalk:pos:' + location.pathname;
+  const ansKey = 'chalk:ans:' + location.pathname;
+
+  let D = null, seq = [], cur = 0, view = null, W = 1320, H = 610;
+  let running = [], stepTL = [], paneG = {};
+
+  // 분필 가루 결: 한 번 그려 두는 정지 무늬
+  $('grainimg').setAttribute('href', 'data:image/svg+xml,' + encodeURIComponent(
+    "<svg xmlns='http://www.w3.org/2000/svg' width='320' height='320'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 .125  0 0 0 0 .224  0 0 0 0 .184  0 0 0 -1.5 1.02'/></filter><rect width='100%' height='100%' filter='url(#n)'/></svg>"));
+
+  const f = v => Math.round(v * 10) / 10;
+  function S(tag, attrs, parent) {
+    const n = document.createElementNS(NS, tag);
+    for (const k in attrs) if (attrs[k] != null) n.setAttribute(k, attrs[k]);
+    if (parent) parent.append(n);
+    return n;
+  }
+  function rng(seed) {
+    let h = 2166136261;
+    for (const ch of String(seed)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
+    return () => {
+      h += 0x6D2B79F5;
+      let t = h;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // ---------- 손그림 ----------
+  function stroke(c, d, len, cls, par) {
+    const n = S('path', { d, class: 'stk ' + (cls || '') }, c.g);
+    c.tl.push({ k: 's', n, d: Math.max(110, Math.min(650, len * 1.1)), par });
+  }
+  function curve(c, x1, y1, cx, cy, x2, y2, cls) {
+    const len = Math.hypot(x2 - x1, y2 - y1);
+    const j = () => (c.r() - .5) * 3.2, o = () => (c.r() - .5) * Math.min(9, len * .035 + 2);
+    for (let k = 0; k < 2; k++) {
+      stroke(c, `M${f(x1 + j())} ${f(y1 + j())}Q${f(cx + o())} ${f(cy + o())} ${f(x2 + j())} ${f(y2 + j())}`, len, (cls || '') + (k ? ' p2' : ''), k === 1);
+    }
+  }
+  const line = (c, x1, y1, x2, y2, cls) => curve(c, x1, y1, (x1 + x2) / 2, (y1 + y2) / 2, x2, y2, cls);
+  function rect(c, x, y, w, h, cls) {
+    line(c, x - 3, y, x + w + 3, y, cls); line(c, x + w, y - 3, x + w, y + h + 3, cls);
+    line(c, x + w + 3, y + h, x - 3, y + h, cls); line(c, x, y + h + 3, x, y - 3, cls);
+  }
+  function diamond(c, x, y, w, h) {
+    const mx = x + w / 2, my = y + h / 2;
+    line(c, mx, y, x + w, my); line(c, x + w, my, mx, y + h); line(c, mx, y + h, x, my); line(c, x, my, mx, y);
+  }
+  function hand(c, x, y, str, size, anchor, n) {
+    const t = S('text', { x: f(x), y: f(y), 'text-anchor': anchor || 'start', class: 'hand', style: `--fs:${size}px` }, c.g);
+    if (n != null) S('tspan', { class: 'bn' }, t).textContent = n + ' ';
+    for (const ch of str) S('tspan', {}, t).textContent = ch;
+    c.tl.push({ k: 't', n: t });
+  }
+  function mono(c, x, y, str, size, anchor, cls, full) {
+    const t = S('text', { x: f(x), y: f(y), 'text-anchor': anchor || 'start', class: 'mono ' + (cls || ''), 'font-size': size }, c.g);
+    t.textContent = str;
+    if (full) S('title', {}, t).textContent = full;
+    c.tl.push({ k: 'f', n: t, d: 160 });
+  }
+  const hit = (c, e) => S('rect', { x: e.x, y: e.y, width: e.w, height: e.h, class: 'hit' }, c.g);
+  const badge = (c, e) => mono(c, e.x - 2, e.y - 7, String(e.n), 11, 'start', 'badge');
+  const subText = e => (e.stale ? '⚠ 낡음 ' : '') + e.sub;
+  function subs(c, e) {
+    e.subs.forEach((ln, i) => {
+      const last = i === e.subs.length - 1;
+      mono(c, e.x + e.w / 2, e.y + e.h + 17 + 15 * i, (last && e.stale ? '⚠ 낡음 ' : '') + ln, 12, 'middle', last && e.stale ? 'stale' : '', e.src);
+    });
+  }
+  function tether(c, e) {
+    if (!e.tether) return;
+    const [x1, y1, x2, y2] = e.tether;
+    const n = S('path', { d: `M${x1} ${y1}L${x2} ${y2}`, class: 'dot' }, c.g);
+    c.tl.push({ k: 'f', n, d: 160 });
+  }
+  function strike(c, e) {
+    if (e.state === 'removed') line(c, e.x - 6, e.y + e.h * .75, e.x + e.w + 6, e.y + e.h * .25);
+  }
+
+  const draw = {
+    zone(c, e) {
+      rect(c, e.x, e.y, e.w, e.h, 'zline');
+      hand(c, e.x + 12, e.y + 24, e.label, 22, 'start', e.n);
+      if (e.tech) mono(c, e.tx, e.y + 23, e.tech, 12, 'start', 'tech');
+      if (e.role) hand(c, e.x + 14, e.y + 46, e.role, 17);
+      if (e.sub) mono(c, e.x + e.w - 8, e.y + e.h - 7, (e.stale ? '⚠ 낡음 ' : '') + e.sub, 11, 'end', e.stale ? 'stale' : '', e.src);
+    },
+    box(c, e) {
+      hit(c, e); rect(c, e.x, e.y, e.w, e.h);
+      if (e.tech) mono(c, e.x + e.w, e.y - 7, e.tech, 11, 'end', 'tech');
+      e.lines.forEach((ln, i) => hand(c, e.x + e.w / 2, e.y + e.h / 2 + (i - (e.lines.length - 1) / 2) * 27 + 8, ln, 24, 'middle'));
+      subs(c, e);
+      badge(c, e); strike(c, e);
+    },
+    fork(c, e) {
+      hit(c, e); diamond(c, e.x, e.y, e.w, e.h);
+      e.lines.forEach((ln, i) => hand(c, e.x + e.w / 2, e.y + e.h / 2 + (i - (e.lines.length - 1) / 2) * 22 + 7, ln, 19, 'middle'));
+      subs(c, e);
+      badge(c, e); strike(c, e);
+    },
+    arrow(c, e) {
+      S('path', { d: `M${f(e.x1)} ${f(e.y1)}Q${f(e.cx)} ${f(e.cy)} ${f(e.x2)} ${f(e.y2)}`, class: 'hitline' }, c.g);
+      curve(c, e.x1, e.y1, e.cx, e.cy, e.x2, e.y2);
+      const a = Math.atan2(e.y2 - e.cy, e.x2 - e.cx);
+      for (const s of [-1, 1]) line(c, e.x2, e.y2, e.x2 - 15 * Math.cos(a + s * .42), e.y2 - 15 * Math.sin(a + s * .42));
+      const L = e.lab;
+      hand(c, L.x, L.y, e.label, 21, L.anchor, e.n);
+      if (e.code) mono(c, L.x, L.y + 16, e.code, 12, L.anchor);
+    },
+    value(c, e) {
+      tether(c, e);
+      const rot = f((c.r() - .5) * 2.2), cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+      const g = S('g', { class: 'paper', transform: `rotate(${rot} ${f(cx)} ${f(cy)})` }, c.g);
+      S('rect', { x: e.x, y: e.y, width: e.w, height: e.h, rx: 2, class: 'sheet' }, g);
+      S('rect', { x: f(cx - 22), y: e.y - 7, width: 44, height: 14, class: 'tape' }, g);
+      c.tl.push({ k: 'f', n: g, d: 220 });
+      const p = { ...c, g };
+      mono(p, e.x + 10, e.y + 22, e.n + ' ' + e.title, 13, 'start', 'ptitle');
+      if (e.tag) mono(p, e.x + e.w - 10, e.y + 22, `(${e.tag})`, 12, 'end', 'ptag');
+      e.lines.forEach((ln, i) => mono(p, e.x + 10, e.y + 44 + 18 * i, ln, 13, 'start', 'pline'));
+      if (e.sub) mono(p, e.x + 10, e.y + e.h - 9, subText(e), 11, 'start', 'psub' + (e.stale ? ' stale' : ''), e.src);
+    },
+    note(c, e) {
+      tether(c, e); hit(c, e);
+      const head = e.head ? 18 : 0;
+      if (head) mono(c, e.x + 12, e.y + 12, e.head, 11, 'start', 'nhead');
+      line(c, e.x + 2, e.y + 2, e.x + 2, e.y + e.h - 4);
+      e.lines.forEach((ln, i) => {
+        const by = e.y + head + e.pitch - 6 + e.pitch * i;
+        hand(c, e.x + 12, by, ln, e.fs);
+        if (e.kind === 'key') line(c, e.x + 10, by + 7, e.x + 16 + e.lw[i], by + 7);
+      });
+      if (e.sub) mono(c, e.x + 12, e.y + e.h - 3, subText(e), 11, 'start', e.stale ? 'stale' : '', e.src);
+      badge(c, e);
+    },
+    list(c, e) {
+      hit(c, e);
+      hand(c, e.x + 6, e.y + 34, e.title, 30);
+      line(c, e.x + 4, e.y + 46, e.x + e.w - 8, e.y + 46);
+      e.rows.forEach((r, i) => hand(c, e.x + (r.first ? 8 : 28), e.y + 82 + 32 * i, (r.first ? '· ' : '') + r.t, 24));
+      badge(c, e);
+    },
+    mark(c, e) {
+      if (e.how === 'underline') {
+        line(c, e.x + 8, e.y + e.h - 2, e.x + e.w - 8, e.y + e.h - 2, 'ring');
+        return;
+      }
+      if (e.how === 'star') {
+        const sx = e.x + e.w - 2, sy = e.y + 2, pts = [];
+        for (let i = 0; i < 5; i++) pts.push([sx + 15 * Math.sin(i * 2 * Math.PI / 5), sy - 15 * Math.cos(i * 2 * Math.PI / 5)]);
+        for (let i = 0; i < 5; i++) { const a = pts[i], b = pts[(i + 2) % 5]; line(c, a[0], a[1], b[0], b[1]); }
+        return;
+      }
+      const rx = e.w / 2, ry = e.h / 2, cx = e.x + rx, cy = e.y + ry;
+      const len = 2 * Math.PI * Math.sqrt((rx * rx + ry * ry) / 2);
+      stroke(c, `M${f(cx - rx)} ${f(cy)}A${f(rx)} ${f(ry)} 0 1 1 ${f(cx + rx)} ${f(cy + 3)}A${f(rx)} ${f(ry)} 0 1 1 ${f(cx - rx - 5)} ${f(cy - 6)}`, len, 'ring');
+    },
+  };
+
+  function render() {
+    layer.replaceChildren();
+    paneG = {}; stepTL = [];
+    for (const p of D.panes) {
+      const g = S('g', { class: 'pane off' }, layer);
+      const a = S('g', {}, g);
+      S('rect', { x: -4000, y: -4000, width: W + 8000, height: H + 8000, fill: 'url(#grain)', class: 'grain' }, g);
+      paneG[p.id] = { g, a, b: S('g', {}, g) };
+    }
+    seq.forEach((s, i) => {
+      const tl = [];
+      for (const e of s.draw) {
+        if (!draw[e.type]) continue;
+        const P = paneG[s.pane];
+        const g = S('g', { class: `el off t-${e.type} s-${e.state}` + (e.kind ? ` k-${e.kind}` : ''), 'data-step': i, 'data-ref': e.ref || null }, e.type === 'value' ? P.b : P.a);
+        draw[e.type]({ g, r: rng(e.id + D.title), tl }, e);
+      }
+      stepTL.push(tl);
+    });
+    $('title').textContent = D.title;
+    $('legend').hidden = !seq.some(s => s.draw.some(e => e.state !== 'base'));
+    $('stale').textContent = D.stale.length ? `⚠ 근거 파일 ${D.stale.length}개가 바뀌었습니다: ${D.stale.join(', ')}` : '';
+  }
+
+  // ---------- 진행 ----------
+  function rich(text) {
+    return text.split('`').map((part, i) => {
+      if (i % 2 === 0) return part;
+      const code = document.createElement('code');
+      code.textContent = part;
+      return code;
+    });
+  }
+  function finish() {
+    for (const a of running) { try { a.finish(); } catch { /* 이미 끝남 */ } }
+    running = [];
+  }
+  function play(tl) {
+    let t = 0, prev = 0;
+    const add = (n, kf, opt) => {
+      const a = n.animate(kf, { fill: 'backwards', easing: 'ease-out', ...opt });
+      running.push(a);
+      a.finished.then(() => { running = running.filter(x => x !== a); }, () => {});
+    };
+    for (const it of tl) {
+      if (reduce.matches) { add(it.n, { opacity: [0, 1] }, { duration: 150 }); continue; }
+      if (it.k === 's') {
+        if (!it.par) t += prev;
+        const len = it.n.getTotalLength();
+        it.n.style.strokeDasharray = len;
+        add(it.n, { strokeDashoffset: [len, 0] }, { duration: it.d, delay: t });
+        prev = it.d * .8;
+      } else if (it.k === 't') {
+        t += prev;
+        const chars = [...it.n.children];
+        chars.forEach((s, i) => add(s, { fillOpacity: [0, 1] }, { duration: 70, delay: t + i * 24 }));
+        prev = chars.length * 24 + 70;
+      } else {
+        t += prev;
+        add(it.n, { opacity: [0, 1] }, { duration: it.d, delay: t });
+        prev = it.d * .6;
+      }
+    }
+  }
+  const paneOf = () => (cur ? seq[cur - 1].pane : (seq[0] ? seq[0].pane : D.panes[0].id));
+  const mainShown = () => seq.slice(0, cur).filter(s => s.id[0] === 'm').length;
+  // 질문의 답은 사용자가 보던 자리 바로 다음에 끼운다. 한 번 정한 자리는 기억한다.
+  function buildSeq(mainCount) {
+    let place = {};
+    try { place = JSON.parse(store.get(ansKey) || '{}'); } catch { place = {}; }
+    const n = D.steps.length, at = Array.from({ length: n + 1 }, () => []), kept = {};
+    let fresh = 0;
+    for (const a of D.answers || []) {
+      if (!(a.key in place)) { place[a.key] = Math.max(mainCount == null ? 0 : mainCount, a.anchor + 1); fresh++; }
+      kept[a.key] = Math.min(n, Math.max(0, place[a.key]));
+      at[kept[a.key]].push(a);
+    }
+    store.set(ansKey, JSON.stringify(kept));
+    seq = [];
+    for (let i = 0; i <= n; i++) {
+      for (const a of at[i]) a.steps.forEach((s, j) => seq.push({ ...s, q: a.q, id: `a:${a.key}:${j}` }));
+      if (i < n) seq.push({ ...D.steps[i], id: `m:${i}` });
+    }
+    return fresh;
+  }
+
+  function show() {
+    const total = seq.length;
+    if (view == null) view = paneOf();
+    for (const p of D.panes) paneG[p.id].g.classList.toggle('off', p.id !== view);
+    for (const n of layer.querySelectorAll('.el')) n.classList.toggle('off', +n.dataset.step >= cur);
+
+    const reached = new Set(seq.slice(0, cur).map(s => s.pane)).add(view);
+    $('panes').replaceChildren(...D.panes.filter(p => reached.has(p.id)).map(p => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = p.title; b.ariaPressed = String(p.id === view);
+      b.addEventListener('click', () => { view = p.id; show(); });
+      return b;
+    }));
+
+    const num = g => +g.dataset.ref.match(/-(\d+) /)[1];
+    $('items').replaceChildren(...[...paneG[view].g.querySelectorAll('.el[data-ref]:not(.off)')].sort((a, b) => num(a) - num(b)).map(g => {
+      const li = document.createElement('li'), b = document.createElement('button');
+      b.type = 'button'; b.textContent = g.dataset.ref.slice(1, -1);
+      b.addEventListener('click', () => copy(g.dataset.ref));
+      for (const [on, off] of [['pointerenter', 'pointerleave'], ['focus', 'blur']]) {
+        b.addEventListener(on, () => g.classList.add('lit'));
+        b.addEventListener(off, () => g.classList.remove('lit'));
+      }
+      li.append(b);
+      return li;
+    }));
+
+    const s = cur ? seq[cur - 1] : null;
+    $('q').hidden = !(s && s.q);
+    $('q').textContent = s && s.q ? '질문: ' + s.q : '';
+    $('say').replaceChildren(...rich(s ? s.say : 'Space 키나 [다음 획]을 누르면 첫 획을 그립니다.'));
+    $('ask').hidden = !(s && s.ask);
+    if (s && s.ask) {
+      const small = document.createElement('small');
+      small.textContent = ' 채팅에서 답하세요. 모르면 "모르겠음"이라고 답해도 됩니다.';
+      $('ask').replaceChildren('❓ ', ...rich(s.ask), document.createElement('br'), small);
+    }
+    $('end').hidden = !(cur === total && total > 0) || !!(s && s.ask);
+    const pi = D.panes.findIndex(p => p.id === paneOf());
+    $('count').textContent = `획 ${cur} / ${total} · ${pi + 1}번 칸`;
+    document.title = `${D.title} · 획 ${cur}/${total}`;
+  }
+
+  function go(n, animate) {
+    if (!D) return;
+    finish();
+    n = Math.max(0, Math.min(seq.length, n));
+    const forward = n === cur + 1;
+    cur = n; view = null;
+    show();
+    store.set(posKey, String(cur));
+    if (animate && forward) play(stepTL[cur - 1]);
+  }
+  function next() {
+    if (!D) return;
+    if (running.length) { finish(); return; }
+    go(cur + 1, true);
+  }
+
+  // ---------- 복사와 알림 ----------
+  let noticeTimer = 0, lastNotice = '';
+  function notice(msg) {
+    clearTimeout(noticeTimer);
+    if (msg === lastNotice) msg += ' ';
+    lastNotice = msg;
+    $('status').textContent = '';
+    requestAnimationFrame(() => { $('status').textContent = msg; });
+    noticeTimer = setTimeout(() => { $('status').textContent = ''; }, 6000);
+  }
+  function legacyCopy(text) {
+    const previous = document.activeElement;
+    const field = Object.assign(document.createElement('textarea'), { value: text });
+    field.setAttribute('readonly', '');
+    field.style.cssText = 'position:fixed;inset-block-start:0;opacity:0';
+    document.body.append(field);
+    field.select();
+    try { return document.execCommand('copy'); }
+    finally { field.remove(); if (previous) previous.focus({ preventScroll: true }); }
+  }
+  async function copy(text) {
+    let ok = true;
+    try { await navigator.clipboard.writeText(text); }
+    catch { try { ok = legacyCopy(text); } catch { ok = false; } }
+    notice(ok ? `복사했습니다: ${text}` : `복사하지 못했습니다. 이 표시를 직접 적어 주세요: ${text}`);
+  }
+
+  // ---------- 입력 ----------
+  layer.addEventListener('click', e => {
+    const g = e.target.closest('.el[data-ref]');
+    if (g) copy(g.dataset.ref);
+  });
+  $('next').addEventListener('click', next);
+  $('prev').addEventListener('click', () => go(cur - 1));
+  $('font').addEventListener('click', () => {
+    const b = document.documentElement.dataset.font === 'b' ? 'a' : 'b';
+    document.documentElement.dataset.font = b;
+    store.set('chalk:font', b);
+    notice(b === 'b' ? '글씨: 나눔손글씨 펜' : '글씨: Gaegu');
+  });
+  document.documentElement.dataset.font = store.get('chalk:font') || 'a';
+  addEventListener('keydown', e => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    const onControl = e.target.closest && e.target.closest('button, summary, a, input, textarea, select');
+    if (onControl && (e.key === ' ' || e.key === 'Enter')) return; // 버튼 자체의 동작에 맡긴다
+    switch (e.key) {
+      case ' ': case 'ArrowRight': case 'Enter': e.preventDefault(); next(); break;
+      case 'ArrowLeft': case 'Backspace': e.preventDefault(); go(cur - 1); break;
+      case 'Home': e.preventDefault(); go(0); break;
+      case 'End': e.preventDefault(); go(seq.length); break;
+    }
+  });
+
+  // ---------- 내용 받기: data.js 가 바뀌면 새 획을 받는다 ----------
+  window.__chalk = d => {
+    if (D && D.rev === d.rev) return;
+    const first = !D, before = seq.length;
+    const lastId = cur ? seq[cur - 1].id : null, mainCount = first ? null : mainShown();
+    D = d; [W, H] = d.size;
+    svg.setAttribute('viewBox', `-22 -26 ${W + 44} ${H + 48}`);
+    finish();
+    const fresh = buildSeq(mainCount);
+    render();
+    if (first) cur = Math.min(+store.get(posKey) || 0, seq.length);
+    else if (lastId) { const k = seq.findIndex(s => s.id === lastId); cur = k >= 0 ? k + 1 : Math.min(cur, seq.length); }
+    view = null; show();
+    store.set(posKey, String(cur));
+    if (!first) {
+      const more = seq.length - before;
+      notice(fresh ? '질문의 답이 보드에 도착했습니다. Space 로 봅니다.'
+        : more > 0 ? `새 획 ${more}개가 도착했습니다. Space 로 이어 봅니다.` : '보드 내용이 고쳐졌습니다.');
+    }
+  };
+  window.chalkState = () => D && ({ cur, total: seq.length, pane: paneOf(), say: cur ? seq[cur - 1].say : '', answer: cur ? seq[cur - 1].q || '' : '' });
+  function load() {
+    if (document.hidden && D) return; // 처음 한 번은 가려진 탭에서도 받는다
+    const s = document.createElement('script');
+    s.src = dataUrl + '?t=' + Date.now();
+    s.onload = () => s.remove();
+    s.onerror = () => { s.remove(); if (!D) $('say').textContent = '보드 내용 파일을 찾지 못했습니다: ' + dataUrl; };
+    document.head.append(s);
+  }
+  setInterval(load, 1500);
+  document.addEventListener('visibilitychange', load);
+  load();
+})();
+</script>
+</body>
+</html>
