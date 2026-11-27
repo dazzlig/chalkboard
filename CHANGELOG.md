@@ -2,7 +2,7 @@
 
 The version is the `version` in `.claude-plugin/plugin.json` and `plugin.json`. A release is tagged `v<version>`.
 
-## 2.0.0 — unreleased
+## 2.0.0 — 2026-11-28
 
 The board now talks back: what you do on it reaches the AI, and the answer is drawn there.
 
