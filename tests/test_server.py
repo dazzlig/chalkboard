@@ -185,6 +185,23 @@ class ReviewFixes(ServerCase):
         self.assertEqual(st, 200, body)
         self.assertEqual(len(inbox.read_new(BoardFiles(self.board_json))), 1)
 
+    def test_starting_does_not_look_up_the_host_name(self):
+        # http.server asks the system for this computer's full name when it binds. On macOS that
+        # lookup can take longer than build is willing to wait for the server.
+        import socket
+        real = socket.getfqdn
+
+        def slow(*args):
+            raise AssertionError("the server must not call socket.getfqdn")
+
+        socket.getfqdn = slow
+        try:
+            srv = BoardServer(self.home, watch_idle=False)
+        finally:
+            socket.getfqdn = real
+        srv.closing.set()
+        srv.server_close()
+
     def test_time_asleep_does_not_count_as_idle(self):
         srv = BoardServer(self.home, idle_seconds=7200)
         try:

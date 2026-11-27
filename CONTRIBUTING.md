@@ -11,7 +11,7 @@ Thanks for helping. This project has two hard limits; a change that breaks one w
 python -m unittest discover -s tests -v
 ```
 
-The tests use no network and their own temporary boards folder. CI runs them on Windows, macOS and Linux with Python 3.8 and 3.13.
+The tests use no network and their own temporary boards folder. CI runs them on Windows, macOS and Linux with Python 3.13, and with Python 3.8 (the oldest supported version) on Windows, the only runner that still offers it.
 
 ## Try a board by hand
 

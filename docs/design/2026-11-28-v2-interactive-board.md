@@ -269,7 +269,7 @@ skills/chalkboard/assets/board/
 | `wait` | 쌓인 행동을 바로 낸다. 새 행동이 오면 깨어난다. 시간이 다 되면 "행동 없음"을 낸다. 읽은 자리를 기억한다 |
 | 호환 | `lang`이 없는 1.0 보드가 한국어로 열린다 |
 
-GitHub Actions에서 Windows·macOS·Linux × 파이썬 3.8·3.13으로 돌린다.
+GitHub Actions에서 Windows·macOS·Linux × 파이썬 3.13으로 돌리고, 가장 낮은 지원 판인 3.8은 Windows에서만 돌린다(Ubuntu와 macOS 실행기에는 3.8이 없다).
 
 브라우저 쪽은 자동 테스트를 두지 않는다. 대신 `docs/`에 손으로 확인하는 목록을 두고, 판을 낼 때 Chrome·Edge·Firefox·Safari에서 확인한다.
 

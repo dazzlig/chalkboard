@@ -22,6 +22,7 @@ import secrets
 import select
 import signal
 import socket
+import socketserver
 import subprocess
 import sys
 import threading
@@ -68,6 +69,12 @@ class BoardServer(http.server.ThreadingHTTPServer):
         self._idle, self._tick_at, self._seen_request = 0.0, None, self.last_request
         if watch_idle:
             threading.Thread(target=self._stop_when_idle, daemon=True).start()
+
+    def server_bind(self):
+        # http.server would ask the system for this computer's full name here (socket.getfqdn).
+        # On macOS that lookup can take many seconds, longer than build waits for the server. We do not need the name.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
 
     def idle_tick(self, now):
         """One look at the idle clock. True when the server has been awake and idle for idle_seconds.
@@ -392,7 +399,7 @@ def serve(home, port=0, idle_seconds=7200):
         srv.server_close()
 
 
-def ensure_running(home, wait_seconds=5):
+def ensure_running(home, wait_seconds=8):
     """The running server's info, starting a detached server first when there is none. None if it cannot start."""
     home = Path(home)
     info = read_info(home)
