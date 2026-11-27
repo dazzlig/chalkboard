@@ -158,7 +158,8 @@ class Builder:
         if not f.is_file():
             self.err(where, f"src 파일이 없다: {m.group('file')} (기준 폴더 {self.root})")
             return
-        n = sum(1 for _ in f.open("rb"))
+        with f.open("rb") as fh:
+            n = sum(1 for _ in fh)
         if int(m.group("line")) > n:
             self.err(where, f"src 줄 번호 {m.group('line')} 이 파일 길이 {n} 줄을 넘는다")
         self.src_files.add(m.group("file"))
@@ -598,6 +599,8 @@ def pick_root(arg, board_json):
 # ---------- 명령 ----------
 
 def ensure_fonts():
+    if os.environ.get("CHALKBOARD_OFFLINE"):
+        return
     dest = BOARDS / "_assets"
     dest.mkdir(parents=True, exist_ok=True)
     for name, url in FONTS.items():

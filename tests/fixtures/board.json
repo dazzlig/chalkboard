@@ -1,0 +1,168 @@
+{
+  "title": "칠판 보드가 만들어지는 길",
+  "project": "chalkboard",
+  "topic": "보드가-만들어지는-길",
+  "panes": [
+    {
+      "id": "map",
+      "title": "① 코드 지도"
+    }
+  ],
+  "steps": [
+    {
+      "pane": "map",
+      "say": "AI가 코드를 읽고 보드 JSON 한 장에 획을 적습니다. 획 하나는 자막 하나와 그림 몇 개입니다.",
+      "draw": [
+        {
+          "type": "box",
+          "id": "json",
+          "col": 0,
+          "row": 0,
+          "label": "보드 JSON에 획 적기",
+          "code": "<주제>.json",
+          "src": "README.md:3"
+        }
+      ]
+    },
+    {
+      "pane": "map",
+      "say": "`cmd_build`가 JSON을 읽고 `Builder`에 넘깁니다. `Builder.run`이 겹침과 근거 줄을 검사합니다.",
+      "draw": [
+        {
+          "type": "box",
+          "id": "check",
+          "col": 2,
+          "row": 0,
+          "label": "획 검사",
+          "code": "Builder.run",
+          "src": "app/pipeline.py:7"
+        },
+        {
+          "type": "arrow",
+          "id": "a_json",
+          "from": "json",
+          "to": "check",
+          "label": "획 목록",
+          "code": "board[\"steps\"]"
+        }
+      ]
+    },
+    {
+      "pane": "map",
+      "say": "검사에 하나라도 걸리면 `cmd_build`는 보드 파일을 쓰지 않고 멈춥니다.",
+      "draw": [
+        {
+          "type": "note",
+          "id": "n_fail",
+          "col": 0,
+          "row": 1.1,
+          "span": 1.8,
+          "kind": "fail",
+          "text": "오류가 하나라도 있으면 보드 파일을 쓰지 않는다",
+          "of": "check",
+          "src": "app/pipeline.py:11"
+        }
+      ]
+    },
+    {
+      "pane": "map",
+      "say": "검사를 통과하면 `cmd_build`가 내용 파일과 보드 HTML을 씁니다.",
+      "draw": [
+        {
+          "type": "box",
+          "id": "write",
+          "col": 4,
+          "row": 0,
+          "label": "보드 파일 쓰기",
+          "code": "cmd_build",
+          "src": "app/pipeline.py:11"
+        },
+        {
+          "type": "arrow",
+          "id": "a_write",
+          "from": "check",
+          "to": "write",
+          "label": "검사한 획"
+        },
+        {
+          "type": "mark",
+          "target": "write",
+          "how": "star"
+        }
+      ]
+    },
+    {
+      "pane": "map",
+      "say": "`cmd_build`는 근거 파일의 해시를 `.lock.json`에 남깁니다. 다음 build에서 코드가 바뀐 획을 찾는 데 씁니다.",
+      "draw": [
+        {
+          "type": "note",
+          "id": "n_why",
+          "col": 2,
+          "row": 2.3,
+          "span": 1.8,
+          "kind": "why",
+          "text": "근거 파일 해시를 .lock.json에 남긴다 → 코드가 바뀐 획에 ⚠",
+          "of": "write",
+          "src": "app/pipeline.py:15"
+        }
+      ]
+    },
+    {
+      "pane": "map",
+      "say": "브라우저의 보드는 1.5초마다 내용 파일을 다시 읽습니다.",
+      "ask": "보드가 열려 있는 동안 build를 다시 돌리면, 사용자는 무엇을 해야 새 획을 볼까요?",
+      "draw": [
+        {
+          "type": "box",
+          "id": "view",
+          "col": 4,
+          "row": 2.4,
+          "label": "브라우저에서 한 획씩 보기",
+          "code": "load",
+          "src": "app/pipeline.py:23"
+        },
+        {
+          "type": "arrow",
+          "id": "a_view",
+          "from": "write",
+          "to": "view",
+          "label": "내용 파일",
+          "code": "<주제>.data.js"
+        }
+      ]
+    },
+    {
+      "pane": "map",
+      "say": "아무것도 하지 않아도 됩니다. `setInterval`이 새 내용 파일을 받아 다음 획으로 이어 줍니다.",
+      "draw": [
+        {
+          "type": "note",
+          "id": "n_key",
+          "col": 0,
+          "row": 2.3,
+          "span": 1.8,
+          "kind": "key",
+          "text": "build를 다시 돌리면 열린 보드가 스스로 새 획을 받는다",
+          "src": "app/pipeline.py:19"
+        }
+      ]
+    },
+    {
+      "pane": "map",
+      "say": "보드 HTML 틀은 늘 같습니다. 바뀌는 것은 내용 파일뿐입니다.",
+      "draw": [
+        {
+          "type": "note",
+          "id": "n_term",
+          "col": 0,
+          "row": 3.3,
+          "span": 1.8,
+          "kind": "term",
+          "text": "획 = 자막 하나 + 그림 3개까지",
+          "src": "README.md:5"
+        }
+      ]
+    }
+  ]
+}
