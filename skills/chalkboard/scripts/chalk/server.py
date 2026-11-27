@@ -13,6 +13,7 @@ neither read a board through us nor post an action to us.
 """
 import atexit
 import hmac
+import http.client
 import http.cookies
 import http.server
 import json
@@ -27,6 +28,7 @@ import threading
 import time
 import urllib.parse
 import urllib.request
+import zlib
 from pathlib import Path
 
 from . import inbox
@@ -48,8 +50,10 @@ TYPES = {
 
 class BoardServer(http.server.ThreadingHTTPServer):
     daemon_threads = True
+    # On Windows SO_REUSEADDR lets a second process bind a port that is in use. We must get an error instead.
+    allow_reuse_address = os.name != "nt"
 
-    def __init__(self, home, port=0, token=None, idle_seconds=7200):
+    def __init__(self, home, port=0, token=None, idle_seconds=7200, watch_idle=True):
         super().__init__(("127.0.0.1", port), Handler)
         self.home = Path(home).resolve()
         self.port = self.server_address[1]
@@ -60,13 +64,30 @@ class BoardServer(http.server.ThreadingHTTPServer):
         self.clients = 0              # open event streams
         self.lock = threading.Lock()  # guards clients and writes to user files
         self.closing = threading.Event()
-        threading.Thread(target=self._stop_when_idle, daemon=True).start()
+        self._idle_step = min(1.0, max(0.05, self.idle_seconds / 3.0))
+        self._idle, self._tick_at, self._seen_request = 0.0, None, self.last_request
+        if watch_idle:
+            threading.Thread(target=self._stop_when_idle, daemon=True).start()
+
+    def idle_tick(self, now):
+        """One look at the idle clock. True when the server has been awake and idle for idle_seconds.
+
+        Only time between two looks counts, and a gap much longer than the step means the computer
+        slept: that gap is not idle time. So a board left open over a long sleep can reconnect on wake.
+        """
+        gap = 0.0 if self._tick_at is None else max(0.0, now - self._tick_at)
+        self._tick_at = now
+        if self.clients > 0 or self.last_request != self._seen_request:
+            self._seen_request = self.last_request
+            self._idle = 0.0
+            return False
+        self._idle += min(gap, self._idle_step * 3)
+        return self._idle > self.idle_seconds
 
     def _stop_when_idle(self):
         """Stop the server after idle_seconds without a request, unless a board is still connected."""
-        step = min(1.0, max(0.05, self.idle_seconds / 3.0))
-        while not self.closing.wait(step):
-            if self.clients == 0 and time.time() - self.last_request > self.idle_seconds:
+        while not self.closing.wait(self._idle_step):
+            if self.idle_tick(time.time()):
                 self.shutdown()
                 return
 
@@ -191,7 +212,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if len(parts) == 4 and parts[0] == "api":
             files = BoardFiles.find(srv.home, parts[1], parts[2])
             if files and parts[3] == "user":
-                return self.reply_json(read_user(files))
+                with srv.lock:
+                    data = read_user(files)
+                return self.reply_json(data)
             if files and parts[3] == "events" and self.command == "GET":
                 return self.get_events(files)
         self.refuse(404)
@@ -267,10 +290,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             action = inbox.append(files, json.loads(body.decode("utf-8")))
         except ValueError:  # bad JSON, bad UTF-8, or an action that fails the checks
             return self.refuse(400)
+        # The action is in the inbox now, so the AI will get it. The log for the notes drawer is second:
+        # if its file cannot be replaced right now (Windows, while something reads it), the send still succeeded.
         with srv.lock:
-            data = read_user(files)
-            data["log"].append(action)
-            write_user(files, data)
+            try:
+                data = read_user(files)
+                data["log"].append(action)
+                write_user(files, data)
+            except OSError:
+                pass
         self.reply_json({"id": action["id"], "listen": inbox.listen_state(files)})
 
     def get_static(self, folder, name):
@@ -311,8 +339,14 @@ def _alive(info):
     try:
         with _DIRECT.open("http://127.0.0.1:%d/ping" % info["port"], timeout=1) as r:
             return json.loads(r.read().decode("utf-8")).get("pid") == info["pid"]
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, http.client.HTTPException):  # not there, or not an HTTP server at all
         return False
+
+
+def preferred_port(home):
+    """A port that stays the same for a boards folder, so a board's address (and what the browser
+    remembers for it: the stroke you were on, where answers sit) survives a server restart."""
+    return 20000 + zlib.crc32(str(Path(home).resolve()).lower().encode("utf-8")) % 20000
 
 
 def _forget(home):
@@ -337,7 +371,12 @@ def serve(home, port=0, idle_seconds=7200):
     home.mkdir(parents=True, exist_ok=True)
     if read_info(home):
         return  # one is already running for this folder
-    srv = BoardServer(home, port, idle_seconds=idle_seconds)
+    try:
+        srv = BoardServer(home, port or preferred_port(home), idle_seconds=idle_seconds)
+    except OSError:
+        if port:
+            raise
+        srv = BoardServer(home, 0, idle_seconds=idle_seconds)  # the usual port is taken: any free one
     info_path = home / INFO
     tmp = info_path.with_name(INFO + ".%d.tmp" % os.getpid())
     tmp.write_text(json.dumps({"port": srv.port, "pid": os.getpid(), "token": srv.token}), encoding="utf-8")
@@ -360,7 +399,10 @@ def ensure_running(home, wait_seconds=5):
     if info:
         return info
     env = dict(os.environ, CHALKBOARD_HOME=str(home))
-    kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "env": env, "close_fds": True}
+    home.mkdir(parents=True, exist_ok=True)
+    # cwd: the server must not sit in the project folder build ran in, or that folder cannot be renamed or removed.
+    kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, "env": env,
+              "close_fds": True, "cwd": str(home)}
     if os.name == "nt":
         kwargs["creationflags"] = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
     else:

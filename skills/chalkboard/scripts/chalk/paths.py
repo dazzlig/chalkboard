@@ -8,6 +8,11 @@ def home():
     return Path(os.environ.get("CHALKBOARD_HOME", str(Path.home() / "boards")))
 
 
+_UNSAFE = set('<>:"|?*/\\')          # characters no board name may hold (Windows refuses most of them)
+_RESERVED_PROJECTS = {"_assets"}       # the fonts folder sits beside the project folders
+_SIDE_SUFFIXES = (".lock", ".user")    # <topic>.lock.json and <topic>.user.json are side files, not boards
+
+
 class BoardFiles:
     """The set of files that belong to one board, named after its JSON file."""
 
@@ -30,10 +35,15 @@ class BoardFiles:
     def find(cls, home_dir, project, topic):
         """The board named by a URL, or None. Only a real board directly under home/<project> counts."""
         for part in (project, topic):
-            if not part or part in (".", "..") or any(c in part for c in "/\\\0") or part.startswith("_"):
+            if not part or part in (".", "..") or any(c in _UNSAFE or ord(c) < 32 for c in part):
                 return None
-        root = Path(home_dir).resolve()
-        board_json = (root / project / (topic + ".json")).resolve()
-        if board_json.parent.parent != root or not board_json.is_file():
+        if project in _RESERVED_PROJECTS or topic.endswith(_SIDE_SUFFIXES):
+            return None
+        try:
+            root = Path(home_dir).resolve()
+            board_json = (root / project / (topic + ".json")).resolve()
+            if board_json.parent.parent != root or not board_json.is_file():
+                return None
+        except (OSError, ValueError):  # a name the file system cannot even look up
             return None
         return cls(board_json)

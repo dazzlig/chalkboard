@@ -41,5 +41,12 @@ class BuildUsesAssemble(TempHome):
         self.assertIn('<html lang="en">', p.with_suffix(".html").read_text(encoding="utf-8"))
 
 
+class Embedding(unittest.TestCase):
+    def test_a_closing_script_tag_in_a_string_cannot_end_the_script(self):
+        out = page.embed({"k": "</script><script>alert(1)</script>"})
+        self.assertNotIn("</", out)
+        self.assertEqual(json.loads(out.replace("<\\/", "</"))["k"], "</script><script>alert(1)</script>")
+
+
 if __name__ == "__main__":
     unittest.main()

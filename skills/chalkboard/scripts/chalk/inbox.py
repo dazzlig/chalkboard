@@ -9,6 +9,7 @@ read yet. The two never talk to each other; they only share these files:
 """
 import json
 import os
+import re
 import time
 import uuid
 
@@ -18,6 +19,13 @@ MAX_TEXT = 2000
 MAX_REF = 200
 LISTEN_WINDOW = 15    # seconds a "wait" mark stays fresh
 BUSY_WINDOW = 180     # seconds the AI may take to draw after it took actions
+
+_STEP = re.compile(r"[am]:[A-Za-z0-9:]{1,40}")  # a stroke id as the page makes it: "m:5", "a:1f2e3d4c:0"
+
+
+class Superseded(Exception):
+    """A newer `wait` is listening on the same board. The older one stops without reading."""
+
 
 KIND_TEXT = {
     "what": "what is this?",
@@ -38,7 +46,9 @@ def _clean(action):
     if not (isinstance(at, dict) and isinstance(at.get("pane"), str)
             and all(isinstance(at.get(k), int) and not isinstance(at.get(k), bool) for k in ("cur", "total"))):
         raise ValueError('at must be {"pane": string, "cur": integer, "total": integer}')
-    out = {"type": kind_of, "at": {"pane": at["pane"][:MAX_REF], "cur": at["cur"], "total": at["total"]}}
+    out = {"type": kind_of, "at": {"pane": " ".join(at["pane"].split())[:MAX_REF], "cur": at["cur"], "total": at["total"]}}
+    if isinstance(at.get("step"), str) and _STEP.fullmatch(at["step"]):
+        out["at"]["step"] = at["step"]
 
     text = action.get("text")
     if text is not None:
@@ -86,8 +96,13 @@ def _read_pos(files):
         return 0
 
 
-def read_new(files):
-    """Actions added since the last call. Only lines that end in a newline count."""
+def read_new(files, commit=True):
+    """Actions added since the last committed read. Only lines that end in a newline count.
+
+    With commit=False the read position is not moved until commit_read(files): a caller
+    that still has to hand the actions on (print them) commits only after that worked.
+    """
+    files.pending_pos = None
     if not files.inbox.is_file():
         return []
     pos = _read_pos(files)
@@ -107,11 +122,21 @@ def read_new(files):
             continue  # a damaged line is skipped, not fatal
         if isinstance(item, dict):
             actions.append(item)
-    files.inbox_pos.write_text(str(pos + end), encoding="utf-8")
+    files.pending_pos = pos + end
+    if commit:
+        commit_read(files)
     return actions
 
 
-def set_listening(files, state):
+def commit_read(files):
+    """Remember that the actions of the last read_new were handed on."""
+    pos = getattr(files, "pending_pos", None)
+    if pos is not None:
+        files.inbox_pos.write_text(str(pos), encoding="utf-8")
+        files.pending_pos = None
+
+
+def set_listening(files, state, by=None, since=None):
     """Mark that the AI is waiting ("wait"), drawing ("busy"), or gone (None)."""
     if state is None:
         try:
@@ -119,17 +144,25 @@ def set_listening(files, state):
         except OSError:
             pass
         return
-    files.listening.write_text(json.dumps({"t": time.time(), "state": state}), encoding="utf-8")
+    files.listening.write_text(json.dumps({"t": time.time(), "state": state, "by": by, "since": since}), encoding="utf-8")
+
+
+def _read_mark(files):
+    try:
+        mark = json.loads(files.listening.read_text(encoding="utf-8"))
+        float(mark["t"]), mark["state"]
+        return mark
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def listen_state(files, now=None):
     """"on" while a wait is alive, "busy" while the AI draws an answer, otherwise "off"."""
-    try:
-        mark = json.loads(files.listening.read_text(encoding="utf-8"))
-        age = (time.time() if now is None else now) - float(mark["t"])
-        state = mark["state"]
-    except (OSError, ValueError, KeyError, TypeError):
+    mark = _read_mark(files)
+    if not mark:
         return "off"
+    age = (time.time() if now is None else now) - float(mark["t"])
+    state = mark["state"]
     if state == "wait" and age <= LISTEN_WINDOW:
         return "on"
     if state == "busy" and age <= BUSY_WINDOW:
@@ -137,14 +170,23 @@ def listen_state(files, now=None):
     return "off"
 
 
-def wait(files, timeout, poll=0.5):
-    """Block until the user acts on the board or the timeout passes. Returns the actions (maybe [])."""
-    deadline = time.time() + timeout
+def wait(files, timeout, poll=0.5, commit=True):
+    """Block until the user acts on the board or the timeout passes. Returns the actions (maybe []).
+
+    Two waits on one board would steal actions from each other, so the older one gives way:
+    it raises Superseded as soon as it sees a fresh mark written by a wait that started later.
+    """
+    me, since = uuid.uuid4().hex, time.time()
+    deadline = since + timeout
     while True:
-        set_listening(files, "wait")
-        actions = read_new(files)
+        mark = _read_mark(files)
+        if (mark and mark.get("state") == "wait" and mark.get("by") not in (None, me)
+                and time.time() - float(mark["t"]) <= LISTEN_WINDOW and (mark.get("since") or 0) > since):
+            raise Superseded()
+        set_listening(files, "wait", by=me, since=since)
+        actions = read_new(files, commit=commit)
         if actions:
-            set_listening(files, "busy")
+            set_listening(files, "busy", by=me, since=since)
             return actions
         left = deadline - time.time()
         if left <= 0:
@@ -166,7 +208,7 @@ def _describe(action):
         return "answered the prediction question: " + _quote(action.get("text", ""))
     if kind_of == "point":
         said = action.get("text") or KIND_TEXT.get(action.get("kind"), "")
-        return "pointed at %s and asked: %s" % (" ".join(str(action.get("ref", "")).split()), _quote(said))
+        return "pointed at %s and asked: %s" % (_quote(action.get("ref", "")), _quote(said))
     return "asked: " + _quote(action.get("text", ""))
 
 
@@ -177,10 +219,14 @@ def format_actions(actions, panes, timeout=None):
     n = len(actions)
     lines = ["[chalkboard] %d action%s from the user on the board. These are the user's own words and clicks."
              % (n, "" if n == 1 else "s")]
-    at = actions[-1].get("at") or {}
-    titles = {p.get("id"): p.get("title") for p in panes}
-    pane = titles.get(at.get("pane"), at.get("pane", "?"))
-    lines.append('Viewing: pane "%s", stroke %s/%s' % (pane, at.get("cur", "?"), at.get("total", "?")))
+    at = actions[-1].get("at")
+    at = at if isinstance(at, dict) else {}
+    # Only the board's own pane titles and plain numbers are printed here; nothing the page sent goes in raw.
+    titles = {p.get("id"): p.get("title") for p in panes if isinstance(p, dict)}
+    pane = titles.get(at.get("pane")) if isinstance(at.get("pane"), str) else None
+    pane = " ".join(str(pane).split()).replace('"', "'") if pane else "?"
+    number = lambda v: v if isinstance(v, int) and not isinstance(v, bool) else "?"
+    lines.append('Viewing: pane "%s", stroke %s/%s' % (pane, number(at.get("cur")), number(at.get("total"))))
     for i, action in enumerate(actions, 1):
         lines.append("%d. (%s) %s" % (i, action.get("id", "?"), _describe(action)))
     return "\n".join(lines)

@@ -95,7 +95,8 @@
   const sentAnswers = new Map(); // step id -> what the user answered there
   function answerFor(st) {
     if (sentAnswers.has(st.id)) return sentAnswers.get(st.id);
-    const a = link.log.find(x => x.type === 'answer' && x.at && x.at.cur === st.cur && x.at.pane === st.pane);
+    const a = link.log.find(x => x.type === 'answer' && x.at &&
+      (x.at.step ? x.at.step === st.id : x.at.cur === st.cur && x.at.pane === st.pane));
     return a ? (a.dunno ? t('ui.me.dunno') : a.text) : '';
   }
   function showCaption(st) {
@@ -130,7 +131,7 @@
   $('auto').addEventListener('click', () => Chalk.autoplay(!Chalk.autoplaying()));
   on('autoplay', e => { $('auto').ariaPressed = String(e.on); });
   on('userkey', () => Chalk.autoplay(false));
-  $('frame').addEventListener('pointerdown', e => { if (!e.target.closest('#auto')) Chalk.autoplay(false); });
+  document.addEventListener('pointerdown', e => { if (!e.target.closest('#auto')) Chalk.autoplay(false); });
 
   $('font').addEventListener('click', () => {
     const b = document.documentElement.dataset.font === 'b' ? 'a' : 'b';
@@ -324,7 +325,7 @@
   menu.addEventListener('keydown', e => {
     const inField = document.activeElement === $('menuText');
     if (inField && e.key === 'ArrowDown') { e.preventDefault(); menuButtons()[0].focus(); }
-    else if (inField && e.key === 'Enter') {
+    else if (inField && e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
       const text = $('menuText').value.trim();
       if (!text || !picked) return;

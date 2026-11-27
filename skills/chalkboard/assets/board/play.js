@@ -188,7 +188,10 @@
       if (!flag) { autoStop(); return; }
       auto = true;
       emit('autoplay', { on: true });
-      if (!running.length) autoArm();
+      if (running.length) return;
+      const s = cur ? seq[cur - 1] : null;
+      if (s && s.ask && cur < seq.length) go(cur + 1, true); // the user chose to go on from the question
+      else autoArm();
     },
   });
   Object.defineProperty(Chalk, 'data', { get: () => D });

@@ -167,5 +167,22 @@ class NewFields(unittest.TestCase):
         self.assertEqual(data["answers"][0]["re"], "")
 
 
+class NestedQuestionPanes(unittest.TestCase):
+    def board(self):
+        b = load_board()
+        b["panes"] += [{"id": "qa1", "title": "Q1", "of": "map"}, {"id": "qa2", "title": "Q2", "of": "qa1"}]
+        return b
+
+    def test_a_follow_up_pane_is_grouped_under_the_first_pane(self):
+        data, bld = build_data(self.board())
+        self.assertEqual(bld.errors, [])
+        self.assertEqual([p["of"] for p in data["panes"]], ["", "map", "map"])
+
+    def test_panes_that_point_at_each_other_are_an_error(self):
+        b = self.board()
+        b["panes"][1]["of"] = "qa2"
+        self.assertTrue(build_data(b)[1].errors)
+
+
 if __name__ == "__main__":
     unittest.main()

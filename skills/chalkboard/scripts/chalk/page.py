@@ -20,11 +20,14 @@ def _part(match):
     return (ASSETS / match.group(1)).read_text(encoding="utf-8").strip()
 
 
+def embed(strings):
+    """A dictionary as JSON that is safe inside a <script>. "</" could end the script early, so it is written as "<\\/"."""
+    return json.dumps(strings, ensure_ascii=False).replace("</", "<\\/")
+
+
 def assemble(lang):
     """The whole board page for a language, as one string."""
     code = i18n.pick(lang)
     html = (ASSETS / "board.html").read_text(encoding="utf-8")
     html = _INCLUDE.sub(_part, html)
-    # "</" inside a <script> could end it early, so it is written as "<\/".
-    strings = json.dumps(i18n.load(code), ensure_ascii=False).replace("</", "<\\/")
-    return html.replace("/*@i18n*/{}", strings).replace('lang="@lang"', 'lang="%s"' % code)
+    return html.replace("/*@i18n*/{}", embed(i18n.load(code))).replace('lang="@lang"', 'lang="%s"' % code)

@@ -2,6 +2,7 @@ import http.server
 import json
 import os
 import shutil
+import socket
 import tempfile
 import threading
 import unittest
@@ -88,6 +89,56 @@ class Lifecycle(TempHome):
         r = self.build(self.put())  # run_cli default: CHALKBOARD_NO_SERVER=1
         self.assertIn("interactive: off (read-only file board)", r.stdout)
         self.assertFalse((self.home / server.INFO).exists())
+
+
+class ReviewFixes(TempHome):
+    def tearDown(self):
+        run_cli("serve", "--stop", home=self.home)
+        super().tearDown()
+
+    def test_a_port_that_does_not_speak_http_is_not_our_server(self):
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+
+        def answer():
+            try:
+                conn, _ = listener.accept()
+                conn.recv(1024)
+                conn.sendall(b"SSH-2.0-not-http\r\n")
+                conn.close()
+            except OSError:
+                pass
+
+        threading.Thread(target=answer, daemon=True).start()
+        try:
+            (self.home / server.INFO).write_text(
+                json.dumps({"port": listener.getsockname()[1], "pid": os.getpid(), "token": "x"}), encoding="utf-8")
+            self.assertIsNone(server.read_info(self.home))
+        finally:
+            listener.close()
+
+    def test_the_port_is_the_same_after_a_restart(self):
+        self.assertTrue(20000 <= server.preferred_port(self.home) < 40000)
+        self.assertEqual(server.preferred_port(self.home), server.preferred_port(self.home))
+        first = server.ensure_running(self.home)
+        run_cli("serve", "--stop", home=self.home)
+        second = server.ensure_running(self.home)
+        self.assertNotEqual(first["pid"], second["pid"])
+        self.assertEqual(first["port"], second["port"])
+
+    def test_the_server_does_not_hold_the_folder_build_ran_in(self):
+        work = Path(tempfile.mkdtemp(prefix="chalk-cwd-"))
+        moved = work.with_name(work.name + "-moved")
+        try:
+            p = self.put()
+            r = run_cli("build", str(p), "--root", str(FIXTURES / "project"), home=self.home, cwd=work, server=True)
+            self.assertIn("interactive: http://", r.stdout, r.stdout + r.stderr)
+            os.rename(str(work), str(moved))  # on Windows this fails while a process has the folder as its current directory
+            self.assertTrue(moved.is_dir())
+        finally:
+            shutil.rmtree(str(work), ignore_errors=True)
+            shutil.rmtree(str(moved), ignore_errors=True)
 
 
 if __name__ == "__main__":

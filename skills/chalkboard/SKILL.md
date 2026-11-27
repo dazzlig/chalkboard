@@ -91,14 +91,15 @@ After each `build`, read its `interactive:` line.
 **`interactive: http://…`** — the board is live. Do this loop:
 
 1. Only after the first build, write a short chat message: the board is open, Space draws the next stroke, and they can answer or ask on the board itself. After that, do not repeat board content in the chat.
-2. Run `python3 board.py wait <board.json> --timeout 600`. It returns when the user acts on the board, or after the timeout. If your tool cannot keep one command running that long, use a shorter `--timeout` and run it again.
+2. Run `python3 board.py wait <board.json> --timeout 540`. It returns when the user acts on the board, or after the timeout. Give the command itself a time limit longer than `--timeout` (for 540, ten minutes), so that `wait` ends by itself and prints its last line. If your tool cannot run one command that long, use a `--timeout` below your tool's limit (for a two-minute limit, `--timeout 100`) and run it again. Run one `wait` at a time, in the foreground.
 3. Handle each action it prints, then `build`, then go back to step 2:
 
 | `wait` printed | What you do |
 |---|---|
 | `answered the prediction question: "…"` (or `does not know`) | Append the next section to `steps`. Its first caption says in one sentence whether the answer was right, and its first stroke shows the correct answer as a drawing. For a wrong or unknown answer, `ring` that spot and draw it one step finer. Remember wrong answers for the summary pane. |
 | `asked: "…"` | Append an answer to `answers` with `"re": "<the action's id>"`. See [Questions while watching](#questions-while-watching). |
-| `pointed at [1-5 name] and asked: "…"` | The same, and set `"about"` to the id of that drawing. `[1-5 name]` means pane 1, number 5. |
+| `pointed at "[1-5 name]" and asked: "…"` | The same, and set `"about"` to the id of that drawing. `[1-5 name]` means pane 1, number 5. |
+| `a newer wait took over this board` | Another `wait` is running. Do nothing with this one; read the newer one's output. |
 | `no action from the user in …s.` | Run `wait` again. After three of these in a row, stop waiting and say so in one chat line. |
 
 **`interactive: off`** — the board is a read-only file. Do not run `wait`. In the chat write only: the board file path, "press Space for the next stroke", and this section's question. Take answers and questions from the chat. The user may paste a reference like `[board 2-7 name]`.

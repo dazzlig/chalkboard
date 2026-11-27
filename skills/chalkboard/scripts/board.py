@@ -5,7 +5,7 @@
   board.py build <board.json> [--root DIR] [--refresh] [--open]
   board.py stale <board.json> [--root DIR]   check whether the source files changed
   board.py open  <board.json>
-  board.py wait  <board.json> [--timeout 600]   wait for what the user does on the board
+  board.py wait  <board.json> [--timeout 540]   wait for what the user does on the board
   board.py serve [--port N] [--idle 7200] | --stop   run or stop the local board server
 
 build writes <board>.html and <board>.data.js only when every check passes.
@@ -465,10 +465,26 @@ class Builder:
         pane_ids = [p.get("id") for p in panes]
         if not panes or len(set(pane_ids)) != len(pane_ids) or not all(p.get("title") for p in panes):
             self.err("board", "panes must be a list where each pane has its own id and a title")
+        by_id = {p.get("id"): p for p in panes}
+
+        def root_of(pid):
+            """The top pane a question pane hangs under ("" for a top pane, None when `of` is wrong)."""
+            seen, cur = {pid}, by_id[pid].get("of") or ""
+            while cur:
+                if cur in seen or cur not in by_id:
+                    return None
+                seen.add(cur)
+                above = by_id[cur].get("of") or ""
+                if not above:
+                    return cur
+                cur = above
+            return ""
+
+        pane_root = {}
         for p in panes:
-            of = p.get("of")
-            if of and (of not in pane_ids or of == p.get("id")):
-                self.err(f"pane \"{p.get('id')}\"", f"of \"{of}\" must be the id of another pane (the pane the question came from)")
+            pane_root[p.get("id")] = root_of(p.get("id")) if p.get("id") in by_id else ""
+            if pane_root[p.get("id")] is None:
+                self.err(f"pane \"{p.get('id')}\"", f"of \"{p.get('of')}\" must be the id of another pane (the pane the question came from), and panes must not point at each other")
         self.id_step, self.cur_main = {}, None
         steps_out = []
         for i, s in enumerate(b.get("steps") or [], 1):
@@ -503,7 +519,7 @@ class Builder:
         self.answers_out = answers_out
         self.finish_checks(b, panes, steps_out)
         return {"title": b.get("title", ""), "lang": self.lang, "project": b.get("project", ""), "topic": b.get("topic", ""),
-                "panes": [{"id": p.get("id"), "title": p.get("title"), "of": p.get("of") or ""} for p in panes], "steps": steps_out,
+                "panes": [{"id": p.get("id"), "title": p.get("title"), "of": pane_root.get(p.get("id")) or ""} for p in panes], "steps": steps_out,
                 "answers": answers_out, "size": [W, H]}
 
     def one_step(self, where, s, pane_ids):
@@ -761,8 +777,15 @@ def cmd_wait(a):
         panes = json.loads(src.read_text(encoding="utf-8")).get("panes") or []
     except (OSError, ValueError) as ex:
         sys.exit(f"Cannot read the board JSON: {ex}")
-    actions = inbox.wait(BoardFiles(src), a.timeout)
+    files = BoardFiles(src)
+    try:
+        actions = inbox.wait(files, a.timeout, commit=False)
+    except inbox.Superseded:
+        print("[chalkboard] a newer wait took over this board. This one stopped and read nothing.")
+        return
     print(inbox.format_actions(actions, panes, timeout=a.timeout))
+    sys.stdout.flush()
+    inbox.commit_read(files)  # only now: an action is never dropped between reading it and printing it
 
 
 def main():
@@ -778,7 +801,7 @@ def main():
     p = sub.add_parser("stale"); p.add_argument("board"); p.add_argument("--root"); p.set_defaults(fn=cmd_stale)
     p = sub.add_parser("open"); p.add_argument("board"); p.set_defaults(fn=cmd_open)
     p = sub.add_parser("wait"); p.add_argument("board")
-    p.add_argument("--timeout", type=float, default=600, help="seconds to wait before giving up"); p.set_defaults(fn=cmd_wait)
+    p.add_argument("--timeout", type=float, default=540, help="seconds to wait before giving up"); p.set_defaults(fn=cmd_wait)
     p = sub.add_parser("serve"); p.add_argument("--port", type=int, default=0)
     p.add_argument("--idle", type=float, default=7200, help="seconds without a request or an open board before the server stops")
     p.add_argument("--stop", action="store_true"); p.set_defaults(fn=cmd_serve)

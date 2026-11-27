@@ -59,8 +59,8 @@
   }
 
   link.send = async action => {
-    const st = Chalk.state() || { view: '', cur: 0, total: 0 };
-    const body = { ...action, at: { pane: st.view, cur: st.cur, total: st.total } };
+    const st = Chalk.state() || { view: '', cur: 0, total: 0, id: '' };
+    const body = { ...action, at: { pane: st.view, cur: st.cur, total: st.total, step: st.id } };
     const r = await fetch(api + '/act', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     if (!r.ok) throw new Error('the server refused the action: ' + r.status);
     const out = await r.json();

@@ -57,7 +57,8 @@ class Static(ServerCase):
         (self.home / "_assets").mkdir(exist_ok=True)
         (self.home / "_assets" / "secret.json").write_text("{}", encoding="utf-8")
         for path in ("/b/demo/board.json", "/b/demo/board.inbox.jsonl", "/b/demo/board.lock.json", "/b/_server.json",
-                     "/b/_assets/secret.json", "/b/_assets/..%2f_server.json", "/b/demo/../../x.html",
+                     "/b/_assets/secret.json", "/b/_assets/..%2f_server.json", "/b/_assets/..%2f..%2fx.ttf", "/b/_assets/..%5c..%5cx.ttf",
+                     "/b/_assets/.hidden.ttf", "/b/demo/board.lock.html", "/b/demo/bo%3Frd.html", "/b/demo/../../x.html",
                      "/b/demo/%2e%2e/%2e%2e/x.html", "/b/demo%2fboard.html", "/secret", "/"):
             self.assertEqual(self.get(path)[0], 404, path)
 
@@ -66,6 +67,10 @@ class Static(ServerCase):
         self.assertEqual(self.get("/b/demo/board.html", headers={"Host": "127.0.0.1"})[0], 403)
         self.assertEqual(self.get("/b/demo/board.html", headers={"Origin": "http://evil.example"})[0], 403)
         self.assertEqual(self.get("/b/demo/board.html", headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+        # another port on localhost is "same-site": cookies ignore ports, so this is the case that matters
+        self.assertEqual(self.get("/b/demo/board.data.js", headers={"Sec-Fetch-Site": "same-site"})[0], 403)
+        self.assertEqual(self.post("/api/demo/board/act", {"type": "ask", "text": "x", "at": {"pane": "map", "cur": 1, "total": 8}},
+                                   headers={"Sec-Fetch-Site": "same-site"})[0], 403)
         self.assertEqual(self.get("/ping", cookie=False, headers={"Host": "evil.example"})[0], 403)
 
     def test_same_origin_and_localhost_are_accepted(self):
@@ -160,6 +165,46 @@ class Idle(TempHome):
         srv.thread.join(4)
         self.assertFalse(srv.thread.is_alive(), "the server should stop once the board disconnects")
         srv.server_close()
+
+
+class ReviewFixes(ServerCase):
+    ACT = {"type": "ask", "text": "q", "at": {"pane": "map", "cur": 6, "total": 8}}
+
+    def test_act_succeeds_even_when_the_user_file_cannot_be_written(self):
+        from chalk import server as server_module
+        real = server_module.write_user
+
+        def broken(files, data):
+            raise PermissionError("the file is open elsewhere")
+
+        server_module.write_user = broken
+        try:
+            st, _, body = self.post("/api/demo/board/act", self.ACT)
+        finally:
+            server_module.write_user = real
+        self.assertEqual(st, 200, body)
+        self.assertEqual(len(inbox.read_new(BoardFiles(self.board_json))), 1)
+
+    def test_time_asleep_does_not_count_as_idle(self):
+        srv = BoardServer(self.home, idle_seconds=7200)
+        try:
+            t0 = 1000.0
+            self.assertFalse(srv.idle_tick(t0))
+            self.assertFalse(srv.idle_tick(t0 + 1))
+            # the computer slept for three hours between two looks
+            self.assertFalse(srv.idle_tick(t0 + 1 + 3 * 3600))
+            # awake and idle for the full time: now it may stop
+            now = t0 + 1 + 3 * 3600
+            stopped = False
+            for _ in range(7300):
+                now += 1
+                if srv.idle_tick(now):
+                    stopped = True
+                    break
+            self.assertTrue(stopped)
+        finally:
+            srv.closing.set()   # never served, so shutdown() would wait forever
+            srv.server_close()
 
 
 if __name__ == "__main__":

@@ -24,6 +24,7 @@ What you type on the board becomes input to your AI tool, and a board's content 
 
 ## Known limits
 
+- Check 2 relies on the browser sending `Sec-Fetch-Site` (all current browsers do; Safari before 16.4 does not). In a browser without it, a page served from another port on `localhost` counts as the same site, so it would be sent the cookie and could load a board's content file. Use a current browser.
 - The token is in the address that opens the board, so it is in your browser history until the server stops. A program that can read your browser history can usually read your boards folder as well.
 - The server info file (`~/boards/_server.json`) holds the token. On macOS and Linux it is readable only by you. On Windows it has your profile folder's permissions.
 - Anyone who can run programs as you can read your boards. chalkboard does not protect against that.
