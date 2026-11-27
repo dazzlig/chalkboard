@@ -1,7 +1,7 @@
 {
   "name": "chalkboard",
-  "version": "1.0.0",
-  "description": "코드와 시스템을 브라우저 칠판에 한 획씩 그리며 설명하는 스킬. 구간마다 예측 질문을 던지고, 보는 중에 받은 질문의 답도 같은 칠판에 그린다.",
+  "version": "2.0.0",
+  "description": "Explains code and systems by drawing them stroke by stroke on a chalkboard in the browser. The user can answer and ask on the board, and the answers are drawn there too.",
   "author": {
     "name": "dazzlig",
     "url": "https://github.com/dazzlig"
@@ -9,5 +9,11 @@
   "homepage": "https://github.com/dazzlig/chalkboard",
   "repository": "https://github.com/dazzlig/chalkboard",
   "license": "MIT",
-  "keywords": ["chalkboard", "explain", "code-walkthrough", "diagram", "korean"]
+  "keywords": [
+    "chalkboard",
+    "explain",
+    "code-walkthrough",
+    "diagram",
+    "learning"
+  ]
 }

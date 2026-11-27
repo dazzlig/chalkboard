@@ -125,7 +125,11 @@
     const fresh = buildSeq(mainCount);
     const r = Chalk.render(D, seq, layer);
     paneG = r.paneG; stepTL = r.stepTL;
-    if (first) cur = Math.min(+store.get(posKey) || 0, seq.length);
+    if (first) {
+      // "#stroke=6" in the address opens the board at that stroke; otherwise it resumes where this browser left off.
+      const asked = /[#&]stroke=(\d+)/.exec(location.hash);
+      cur = Math.min(asked ? +asked[1] : +store.get(posKey) || 0, seq.length);
+    }
     else if (lastId) { const k = seq.findIndex(s => s.id === lastId); cur = k >= 0 ? k + 1 : Math.min(cur, seq.length); }
     else cur = Math.min(cur, seq.length);
     view = null;
