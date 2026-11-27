@@ -64,3 +64,102 @@ class TempHome(unittest.TestCase):
         r = run_cli("build", str(path), "--root", str(FIXTURES / "project"), home=self.home)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         return r
+
+
+# ---------- server helpers ----------
+
+import http.client  # noqa: E402
+import threading  # noqa: E402
+import time  # noqa: E402
+
+
+def start(srv):
+    """Run a BoardServer in a daemon thread. The thread is at srv.thread."""
+    srv.thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+    srv.thread.start()
+    return srv
+
+
+def request(srv, method, path, body=None, cookie=True, headers=None):
+    """One HTTP request to the server. Returns (status, headers, body bytes)."""
+    conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+    try:
+        conn.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+        sent = {"Host": "127.0.0.1:%d" % srv.port}
+        if cookie:
+            sent["Cookie"] = "%s=%s" % (srv.cookie_name, srv.token)
+        if body is not None:
+            sent["Content-Type"] = "application/json"
+            sent["Content-Length"] = str(len(body))
+        sent.update(headers or {})
+        for k, v in sent.items():
+            conn.putheader(k, v)
+        conn.endheaders(body)
+        resp = conn.getresponse()
+        return resp.status, resp.headers, resp.read()
+    finally:
+        conn.close()
+
+
+class stream:
+    """Reads a server-sent event stream line by line. Use as a context manager."""
+
+    def __init__(self, srv, path):
+        self.conn = http.client.HTTPConnection("127.0.0.1", srv.port, timeout=5)
+        self.conn.request("GET", path, headers={"Cookie": "%s=%s" % (srv.cookie_name, srv.token)})
+        self.resp = self.conn.getresponse()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.conn.close()
+
+    def next(self, event, timeout=2):
+        """The JSON data of the next event with this name."""
+        deadline = time.time() + timeout
+        name = None
+        while time.time() < deadline:
+            line = self.resp.fp.readline().decode("utf-8").rstrip("\r\n")
+            if line.startswith("event:"):
+                name = line[6:].strip()
+            elif line.startswith("data:") and name == event:
+                return json.loads(line[5:].strip())
+            elif line == "":
+                name = None
+        raise AssertionError("no %r event within %ss" % (event, timeout))
+
+
+class ServerCase(TempHome):
+    """A built fixture board at home/demo/board.json and a running server at self.srv."""
+
+    def setUp(self):
+        super().setUp()
+        from chalk.server import BoardServer
+        self.board_json = self.put()
+        self.build(self.board_json)
+        self.srv = start(BoardServer(self.home))
+
+    def tearDown(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+        super().tearDown()
+
+    def get(self, path, cookie=True, headers=None):
+        return request(self.srv, "GET", path, cookie=cookie, headers=headers)
+
+    def post(self, path, obj, cookie=True, headers=None):
+        return request(self.srv, "POST", path, body=json.dumps(obj, ensure_ascii=False).encode("utf-8"), cookie=cookie, headers=headers)
+
+    def stream(self, path):
+        return stream(self.srv, path)
+
+    def rebuild(self):
+        """Add one stroke to the board and build it again."""
+        b = json.loads(self.board_json.read_text(encoding="utf-8"))
+        n = len(b["steps"])
+        b["steps"].append({"pane": "map", "say": "One more stroke.", "draw": [
+            {"type": "note", "id": "extra%d" % n, "col": 2, "row": 3.3, "span": 1.8, "kind": "info", "text": "extra %d" % n}]})
+        self.board_json.write_text(json.dumps(b, ensure_ascii=False), encoding="utf-8")
+        time.sleep(0.05)  # so the data file's modification time moves on coarse clocks
+        self.build(self.board_json)
