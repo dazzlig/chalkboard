@@ -1,0 +1,169 @@
+{
+  "title": "How chalkboard builds a board",
+  "lang": "en",
+  "project": "chalkboard",
+  "topic": "how-a-board-is-built",
+  "panes": [
+    {
+      "id": "map",
+      "title": "① Code map"
+    }
+  ],
+  "steps": [
+    {
+      "pane": "map",
+      "say": "The AI reads the code and writes strokes into one board JSON. A stroke is one caption and a few drawings.",
+      "draw": [
+        {
+          "type": "box",
+          "id": "json",
+          "col": 0,
+          "row": 0,
+          "label": "Write strokes to JSON",
+          "code": "<topic>.json",
+          "src": "skills/chalkboard/board-format.md:3"
+        }
+      ]
+    },
+    {
+      "pane": "map",
+      "say": "`cmd_build` reads the JSON and hands it to `Builder`. `Builder.run` checks overlaps and source lines.",
+      "draw": [
+        {
+          "type": "box",
+          "id": "check",
+          "col": 2,
+          "row": 0,
+          "label": "Check the strokes",
+          "code": "Builder.run",
+          "src": "skills/chalkboard/scripts/board.py:460"
+        },
+        {
+          "type": "arrow",
+          "id": "a_json",
+          "from": "json",
+          "to": "check",
+          "label": "strokes",
+          "code": "board[\"steps\"]"
+        }
+      ]
+    },
+    {
+      "pane": "map",
+      "say": "If one check fails, `cmd_build` stops and writes no board files.",
+      "draw": [
+        {
+          "type": "note",
+          "id": "n_fail",
+          "col": 0,
+          "row": 1.1,
+          "span": 1.8,
+          "kind": "fail",
+          "text": "One error and no board file is written",
+          "of": "check",
+          "src": "skills/chalkboard/scripts/board.py:656"
+        }
+      ]
+    },
+    {
+      "pane": "map",
+      "say": "When every check passes, `cmd_build` writes the content file and the board page.",
+      "draw": [
+        {
+          "type": "box",
+          "id": "write",
+          "col": 4,
+          "row": 0,
+          "label": "Write board files",
+          "code": "cmd_build",
+          "src": "skills/chalkboard/scripts/board.py:642"
+        },
+        {
+          "type": "arrow",
+          "id": "a_write",
+          "from": "check",
+          "to": "write",
+          "label": "checked strokes"
+        },
+        {
+          "type": "mark",
+          "target": "write",
+          "how": "star"
+        }
+      ]
+    },
+    {
+      "pane": "map",
+      "say": "`cmd_build` records a hash of each source file in `.lock.json`. The next build uses it to find strokes whose code changed.",
+      "draw": [
+        {
+          "type": "note",
+          "id": "n_why",
+          "col": 2,
+          "row": 2.3,
+          "span": 1.8,
+          "kind": "why",
+          "text": "Source hashes go into .lock.json → a ⚠ on strokes whose code changed",
+          "of": "write",
+          "src": "skills/chalkboard/scripts/board.py:665"
+        }
+      ]
+    },
+    {
+      "pane": "map",
+      "say": "The server tells the open board when the content file changes. The board's `reload` reads it again.",
+      "ask": "You run build again while the board is open. What must the user do to see the new strokes?",
+      "draw": [
+        {
+          "type": "box",
+          "id": "view",
+          "col": 4,
+          "row": 2.4,
+          "label": "Step through in a browser",
+          "code": "reload",
+          "src": "skills/chalkboard/assets/board/link.js:20"
+        },
+        {
+          "type": "arrow",
+          "id": "a_view",
+          "from": "write",
+          "to": "view",
+          "label": "content file",
+          "code": "<topic>.data.js"
+        }
+      ]
+    },
+    {
+      "pane": "map",
+      "say": "Nothing. The board hears from the server, reads the new content file, and carries on with the next stroke.",
+      "draw": [
+        {
+          "type": "note",
+          "id": "n_key",
+          "col": 0,
+          "row": 2.3,
+          "span": 1.8,
+          "kind": "key",
+          "text": "Run build again and the open board takes the new strokes by itself",
+          "src": "skills/chalkboard/assets/board/link.js:92"
+        }
+      ]
+    },
+    {
+      "pane": "map",
+      "say": "The board page is always the same. Only the content file changes.",
+      "draw": [
+        {
+          "type": "note",
+          "id": "n_term",
+          "col": 0,
+          "row": 3.45,
+          "span": 1.8,
+          "kind": "term",
+          "text": "stroke = caption + ≤3 drawings",
+          "src": "skills/chalkboard/board-format.md:43"
+        }
+      ]
+    }
+  ]
+}

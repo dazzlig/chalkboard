@@ -13,7 +13,7 @@
   <a href="README.md">English</a> · <b>한국어</b>
 </p>
 
-![chalkboard가 자기 자신이 보드를 만드는 길을 그린 보드](docs/screenshot.png)
+![chalkboard가 자기 자신이 보드를 만드는 길을 그린 보드](docs/ko/screenshot.png)
 
 AI가 쓴 코드, 처음 보는 저장소, 이번 브랜치의 변경을 따라잡을 때 씁니다.
 
@@ -27,7 +27,7 @@ AI가 쓴 코드, 처음 보는 저장소, 이번 브랜치의 변경을 따라�
 
 | 강의 | 예측 질문 | 내 질문의 답 |
 |---|---|---|
-| ![자막과 함께 한 획씩 그려지는 화면](docs/shot-lecture.png) | ![답 입력란이 있는 예측 질문](docs/shot-question.png) | ![답을 그린 질문 칸](docs/shot-answer.png) |
+| ![자막과 함께 한 획씩 그려지는 화면](docs/ko/shot-lecture.png) | ![답 입력란이 있는 예측 질문](docs/ko/shot-question.png) | ![답을 그린 질문 칸](docs/ko/shot-answer.png) |
 
 ## 설치
 
